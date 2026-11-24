@@ -29,7 +29,7 @@ func NewTools(set *ToolSet) []kit.Tool {
 				return set.Search(input.Query, input.Limit)
 			}),
 		tool.MustNew(LoadToolName,
-			"Load tools by their exact registered names for the next model call, without searching. Use this when a tool name is already known from documentation or prior work. Loading does not execute the tools.",
+			"Load tools by their exact registered names for the next model call, without searching. Use this when a tool name is already known from instructions or prior work. Loading does not execute the tools.",
 			func(_ *kit.RunContext, input loadInput) ([]Match, error) {
 				if len(input.Names) == 0 {
 					return nil, errors.New("names must contain at least one tool name")
