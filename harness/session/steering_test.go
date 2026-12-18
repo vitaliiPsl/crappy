@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/harness/session"
 )
 
 func TestSteeringAcceptancePreservesInputOnFailure(t *testing.T) {
@@ -86,8 +87,9 @@ func TestSteeringAcceptancePreservesInputOnFailure(t *testing.T) {
 		t.Fatalf("steering replaced active execution: %s, %v", status, err)
 	}
 
-	if len(opened.queue) != 0 {
-		t.Fatal("active steering created executions")
+	entries, err := opened.Entries(ctx, 0)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("active steering changed execution history: %+v, %v", entries, err)
 	}
 }
 
@@ -102,7 +104,7 @@ func TestSteeringReceivesSnapshotWithoutHoldingSessionLock(t *testing.T) {
 
 	var received []string
 
-	var opened *Session
+	var opened *session.Session
 
 	executor := execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
 		close(started)
@@ -321,8 +323,34 @@ func TestSteeringShutdownQueuesUnconsumedInputForRecovery(t *testing.T) {
 
 	opened.Close()
 
-	restored := newExecutorSession(ctx, t, "session", store, "work", executor)
-	if restored.current == nil || restored.current.ID() != first.ID() || len(restored.queue) != 1 || string(restored.queue[0].record.Input) != `"pending"` {
-		t.Fatalf("unconsumed input was not restored as queued work: %+v", restored.queue)
+	entries, err := opened.Entries(ctx, 0)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("shutdown history = %+v, %v", entries, err)
+	}
+
+	var queued execution.Record
+	if err := json.Unmarshal(entries[2].Payload, &queued); err != nil {
+		t.Fatal(err)
+	}
+
+	if queued.Status != execution.Queued || string(queued.Input) != `"pending"` || entries[3].ExecutionID != first.ID() {
+		t.Fatalf("steering was not queued before interruption: %+v", entries)
+	}
+
+	nextInput := make(chan string, 1)
+	restored := newExecutorSession(ctx, t, "session", store, "work", execution.Func(
+		func(_ context.Context, params execution.ExecuteParams) error {
+			nextInput <- string(params.Input)
+
+			return nil
+		},
+	))
+
+	if err := restored.Cancel(ctx, first.ID()); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := receiveStarted(ctx, t, nextInput); got != `"pending"` {
+		t.Fatalf("restored steering input = %s, want pending", got)
 	}
 }

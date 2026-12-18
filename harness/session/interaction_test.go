@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session"
 )
 
 func TestSessionUsesInjectedInteractionBroker(t *testing.T) {
@@ -25,9 +26,9 @@ func TestSessionUsesInjectedInteractionBroker(t *testing.T) {
 
 			entries := entry.NewMemoryStore()
 			events := event.NewBroker("session", entries)
-			interactions := interaction.NewBroker(context.Background(), "session", events)
+			interactions := interaction.NewBroker(t.Context(), "session", events)
 
-			opened, err := New(ctx, "session", newSessionState(t, "session"), entries, events, interactions, execution.NewRegistry())
+			opened, err := session.New(ctx, "session", newSessionState(t, "session"), entries, events, interactions, execution.NewRegistry())
 			if err != nil {
 				t.Fatal(err)
 			}

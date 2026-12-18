@@ -13,21 +13,24 @@ func (s *Session) Steer(ctx context.Context, request execution.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := ctx.Err(); err != nil {
+	if err := s.checkOpen(ctx); err != nil {
 		return err
 	}
 
-	if s.ctx.Err() != nil {
-		return ErrClosed
+	if s.current != nil {
+		current := s.current.snapshot()
+		if current.Status == execution.Running && current.Executor == request.Executor {
+			s.steering = append(s.steering, request)
+
+			return nil
+		}
 	}
 
-	if s.current == nil || s.current.record.Status != execution.Running || s.current.record.Executor != request.Executor {
-		_, err := s.enqueue(ctx, request)
-
+	if _, err := s.enqueue(ctx, request); err != nil {
 		return err
 	}
 
-	s.steering = append(s.steering, request)
+	s.startNext()
 
 	return nil
 }

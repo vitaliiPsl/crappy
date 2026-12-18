@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
+	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/execution"
 )
 
 var (
-	ErrClosed                = errors.New("session is closed")
 	ErrExecutionNotActive    = errors.New("execution is not active")
 	ErrExecutionNotFound     = errors.New("execution not found")
 	ErrExecutionUnfinished   = errors.New("execution is unfinished")
@@ -40,10 +41,7 @@ func newExecution(record execution.Record) *Execution {
 }
 
 func (e *Execution) ID() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	return e.record.ID
+	return e.snapshot().ID
 }
 
 func (e *Execution) Status() (execution.Status, error) {
@@ -73,6 +71,20 @@ func (e *Execution) Wait(ctx context.Context) (execution.Status, error) {
 	}
 
 	return e.Status()
+}
+
+func (e *Execution) snapshot() execution.Record {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.record
+}
+
+func (e *Execution) update(record execution.Record) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.record = record
 }
 
 func (e *Execution) stop(err error) {
@@ -106,19 +118,23 @@ func (s *Session) Execution(ctx context.Context, id string) (*Execution, error) 
 		}
 	}
 
-	entries, err := s.entries.List(ctx, s.id, 0)
+	return s.loadExecution(ctx, id)
+}
+
+func (s *Session) loadExecution(ctx context.Context, id string) (*Execution, error) {
+	entries, err := s.Entries(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Type != execution.EntryType || entries[i].ExecutionID != id {
+	for _, value := range slices.Backward(entries) {
+		if value.Type != execution.EntryType || value.ExecutionID != id {
 			continue
 		}
 
-		var record execution.Record
-		if err := json.Unmarshal(entries[i].Payload, &record); err != nil {
-			return nil, fmt.Errorf("decode execution %s: %w", id, err)
+		record, err := decodeExecution(value)
+		if err != nil {
+			return nil, err
 		}
 
 		if !record.Status.Terminal() {
@@ -131,76 +147,11 @@ func (s *Session) Execution(ctx context.Context, id string) (*Execution, error) 
 	return nil, ErrExecutionNotFound
 }
 
-func (s *Session) runExecution(ctx context.Context, current *Execution) {
-	defer current.cancel()
-
-	runErr := s.invokeExecutor(ctx, current.record)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.enqueueRemainingSteering(context.WithoutCancel(ctx)); err != nil {
-		s.halt(err)
-
-		return
+func decodeExecution(value entry.Entry) (execution.Record, error) {
+	var record execution.Record
+	if err := json.Unmarshal(value.Payload, &record); err != nil {
+		return execution.Record{}, fmt.Errorf("decode execution %s: %w", value.ExecutionID, err)
 	}
 
-	status, failure := execution.Completed, ""
-
-	switch {
-	case runErr == nil:
-	case s.ctx.Err() != nil:
-		status = execution.Interrupted
-	case ctx.Err() != nil || errors.Is(runErr, context.Canceled):
-		status = execution.Cancelled
-	default:
-		status, failure = execution.Failed, runErr.Error()
-	}
-
-	if err := s.commitExecution(context.WithoutCancel(ctx), current, status, failure); err != nil {
-		s.halt(err)
-
-		return
-	}
-
-	current.stop(nil)
-	s.current = nil
-	s.startNext()
-}
-
-func (s *Session) invokeExecutor(ctx context.Context, record execution.Record) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	executor, err := s.executors.Resolve(record.Executor)
-	if err != nil {
-		return err
-	}
-
-	return executor.Execute(ctx, execution.ExecuteParams{
-		SessionID:    s.id,
-		ExecutionID:  record.ID,
-		Input:        record.Input,
-		State:        s.state,
-		Entries:      s.entries,
-		Events:       s.events,
-		Interactions: s.interactions,
-		Steer:        s.steer,
-	})
-}
-
-func (s *Session) commitExecution(ctx context.Context, current *Execution, status execution.Status, failure string) error {
-	saved := current.record
-	saved.Status, saved.Error = status, failure
-
-	if err := s.Commit(ctx, saved.ID, execution.EntryType, saved); err != nil {
-		return fmt.Errorf("commit execution %s: %w", saved.ID, err)
-	}
-
-	current.mu.Lock()
-	current.record = saved
-	current.mu.Unlock()
-
-	return nil
+	return record, nil
 }

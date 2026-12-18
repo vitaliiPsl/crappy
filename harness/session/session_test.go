@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -11,15 +11,16 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session"
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
 func TestSessionID(t *testing.T) {
 	t.Parallel()
 
-	session := newSession(context.Background(), t, "session-1", entry.NewMemoryStore(), execution.NewRegistry())
+	opened := newSession(t.Context(), t, "session-1", entry.NewMemoryStore(), execution.NewRegistry())
 
-	if got, want := session.ID(), "session-1"; got != want {
+	if got, want := opened.ID(), "session-1"; got != want {
 		t.Fatalf("ID() = %q, want %q", got, want)
 	}
 }
@@ -29,7 +30,7 @@ func TestSessionEntries(t *testing.T) {
 
 	store := entry.NewMemoryStore()
 
-	_, err := store.Append(context.Background(), "session-1",
+	_, err := store.Append(t.Context(), "session-1",
 		entry.Entry{
 			Type:    "message",
 			Payload: json.RawMessage(`{"text":"first"}`),
@@ -43,7 +44,7 @@ func TestSessionEntries(t *testing.T) {
 		t.Fatalf("Append() error = %v", err)
 	}
 
-	_, err = store.Append(context.Background(), "session-2", entry.Entry{
+	_, err = store.Append(t.Context(), "session-2", entry.Entry{
 		Type:    "message",
 		Payload: json.RawMessage(`{"text":"other"}`),
 	})
@@ -51,9 +52,9 @@ func TestSessionEntries(t *testing.T) {
 		t.Fatalf("Append() other session error = %v", err)
 	}
 
-	session := newSession(context.Background(), t, "session-1", store, execution.NewRegistry())
+	opened := newSession(t.Context(), t, "session-1", store, execution.NewRegistry())
 
-	entries, err := session.Entries(context.Background(), 1)
+	entries, err := opened.Entries(t.Context(), 1)
 	if err != nil {
 		t.Fatalf("Entries() error = %v", err)
 	}
@@ -72,7 +73,7 @@ func TestSubscribeReplaysEntries(t *testing.T) {
 
 	store := entry.NewMemoryStore()
 
-	_, err := store.Append(context.Background(), "session-1", entry.Entry{
+	_, err := store.Append(t.Context(), "session-1", entry.Entry{
 		Type:    "test.entry",
 		Payload: json.RawMessage(`{"value":1}`),
 	})
@@ -80,9 +81,9 @@ func TestSubscribeReplaysEntries(t *testing.T) {
 		t.Fatalf("Append() error = %v", err)
 	}
 
-	session := newSession(context.Background(), t, "session-1", store, execution.NewRegistry())
+	opened := newSession(t.Context(), t, "session-1", store, execution.NewRegistry())
 
-	subscription, err := session.Subscribe(context.Background(), 0)
+	subscription, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
@@ -98,24 +99,24 @@ func TestSubscribeReplaysEntries(t *testing.T) {
 func TestEmitReachesEverySubscriber(t *testing.T) {
 	t.Parallel()
 
-	session := newSession(context.Background(), t, "session-1", entry.NewMemoryStore(), execution.NewRegistry())
+	opened := newSession(t.Context(), t, "session-1", entry.NewMemoryStore(), execution.NewRegistry())
 
-	first, err := session.Subscribe(context.Background(), 0)
+	first, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("first Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(first.Close)
 
-	second, err := session.Subscribe(context.Background(), 0)
+	second, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("second Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(second.Close)
 
-	if err := session.Emit(
-		context.Background(),
+	if err := opened.Emit(
+		t.Context(),
 		"execution-1",
 		"test.event",
 		map[string]int{"value": 1},
@@ -149,16 +150,16 @@ func TestExecutePublishesEntriesAndEvents(t *testing.T) {
 
 		return params.Events.Commit(ctx, params.ExecutionID, "work.output", "done")
 	})
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
-	subscription, err := session.Subscribe(context.Background(), 0)
+	subscription, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(subscription.Close)
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -191,7 +192,7 @@ func TestNewUsesContextForConstructionAndLifetime(t *testing.T) {
 		{name: "cancelled context", cancelled: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			if test.cancelled {
@@ -201,13 +202,13 @@ func TestNewUsesContextForConstructionAndLifetime(t *testing.T) {
 			entries := entry.NewMemoryStore()
 			events := event.NewBroker("session-1", entries)
 
-			opened, err := New(ctx, "session-1", newSessionState(t, "session-1"), entries, events, interaction.NewBroker(ctx, "session-1", events), execution.NewRegistry())
+			opened, err := session.New(ctx, "session-1", newSessionState(t, "session-1"), entries, events, interaction.NewBroker(ctx, "session-1", events), execution.NewRegistry())
 			if test.cancelled {
 				if opened != nil || !errors.Is(err, context.Canceled) {
 					t.Fatalf("cancelled construction = %v, error = %v", opened, err)
 				}
 
-				if _, err := events.Subscribe(context.Background(), 0); !errors.Is(err, event.ErrClosed) {
+				if _, err := events.Subscribe(t.Context(), 0); !errors.Is(err, event.ErrClosed) {
 					t.Fatalf("failed construction left event broker open: %v", err)
 				}
 
@@ -222,7 +223,7 @@ func TestNewUsesContextForConstructionAndLifetime(t *testing.T) {
 
 			cancel()
 
-			if _, err := opened.Execute(context.Background(), execution.NewRequest("work", nil)); !errors.Is(err, ErrClosed) {
+			if _, err := opened.Execute(t.Context(), execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
 				t.Fatalf("session after context cancelled = %v", err)
 			}
 		})
@@ -232,7 +233,7 @@ func TestNewUsesContextForConstructionAndLifetime(t *testing.T) {
 func TestNewUsesInjectedBrokers(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	entries := entry.NewMemoryStore()
@@ -255,7 +256,7 @@ func TestNewUsesInjectedBrokers(t *testing.T) {
 		return params.Events.Commit(ctx, params.ExecutionID, "work.output", "done")
 	}))
 
-	opened, err := New(ctx, "session", newSessionState(t, "session"), entries, events, interactions, executors)
+	opened, err := session.New(ctx, "session", newSessionState(t, "session"), entries, events, interactions, executors)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,13 +308,13 @@ func TestCloseRejectsExecution(t *testing.T) {
 
 		return nil
 	})
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
-	session.Close()
-	session.Close()
+	opened.Close()
+	opened.Close()
 
-	_, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
-	if !errors.Is(err, ErrClosed) {
+	_, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
+	if !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("Execute() error = %v, want ErrClosed", err)
 	}
 }
@@ -321,7 +322,7 @@ func TestCloseRejectsExecution(t *testing.T) {
 func TestCloseReleasesQueuedExecutions(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := entry.NewMemoryStore()
@@ -346,11 +347,11 @@ func TestCloseReleasesQueuedExecutions(t *testing.T) {
 		t.Fatalf("running execution after close = %q, %v", status, err)
 	}
 
-	if _, err := queued.Wait(ctx); !errors.Is(err, ErrClosed) {
+	if _, err := queued.Wait(ctx); !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("queued execution waiter = %v", err)
 	}
 
-	if _, err := opened.Execute(ctx, execution.NewRequest("work", nil)); !errors.Is(err, ErrClosed) {
+	if _, err := opened.Execute(ctx, execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("submit to closed session = %v", err)
 	}
 
@@ -373,20 +374,20 @@ func TestCloseInterruptsActiveExecution(t *testing.T) {
 	t.Parallel()
 
 	executor := newBlockingExecutor()
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
-	subscription, err := session.Subscribe(context.Background(), 0)
+	subscription, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
 	<-executor.started
-	session.Close()
+	opened.Close()
 
 	select {
 	case <-subscription.Done():
@@ -398,7 +399,7 @@ func TestCloseInterruptsActiveExecution(t *testing.T) {
 		t.Fatalf("subscription Err() = %v, want event.ErrClosed", err)
 	}
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Entries() error = %v", err)
 	}
@@ -435,7 +436,7 @@ func receiveEvent(t *testing.T, subscription event.Subscription) event.Event {
 	}
 }
 
-func newExecutorSession(ctx context.Context, t *testing.T, id string, entries entry.Store, name string, executor execution.Executor) *Session {
+func newExecutorSession(ctx context.Context, t *testing.T, id string, entries entry.Store, name string, executor execution.Executor) *session.Session {
 	t.Helper()
 
 	registry := execution.NewRegistry()
@@ -444,13 +445,13 @@ func newExecutorSession(ctx context.Context, t *testing.T, id string, entries en
 	return newSession(ctx, t, id, entries, registry)
 }
 
-func newSession(ctx context.Context, t *testing.T, id string, entries entry.Store, executors execution.Resolver) *Session {
+func newSession(ctx context.Context, t *testing.T, id string, entries entry.Store, executors execution.Resolver) *session.Session {
 	t.Helper()
 
 	events := event.NewBroker(id, entries)
 	interactions := interaction.NewBroker(ctx, id, events)
 
-	opened, err := New(ctx, id, newSessionState(t, id), entries, events, interactions, executors)
+	opened, err := session.New(ctx, id, newSessionState(t, id), entries, events, interactions, executors)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +465,7 @@ func newSessionState(t *testing.T, id string) state.State {
 	t.Helper()
 
 	store := state.NewMemoryStore()
-	if err := store.Save(context.Background(), state.Record{ID: id}); err != nil {
+	if err := store.Save(t.Context(), state.Record{ID: id}); err != nil {
 		t.Fatal(err)
 	}
 

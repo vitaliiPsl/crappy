@@ -1,20 +1,19 @@
-package session
+package session_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
-	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session"
 )
 
 func TestSessionOwnsExecutionInteractions(t *testing.T) {
@@ -109,12 +108,12 @@ func TestExecuteRecordsEachExecutionSeparately(t *testing.T) {
 	executor := execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
 		return params.Events.Commit(ctx, params.ExecutionID, "work.output", params.Input)
 	})
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
 	var ids []string
 
 	for _, input := range []string{"first", "second"} {
-		current, err := session.Execute(context.Background(), execution.NewRequest("work", input))
+		current, err := opened.Execute(t.Context(), execution.NewRequest("work", input))
 		if err != nil {
 			t.Fatalf("Execute() error = %v", err)
 		}
@@ -124,7 +123,7 @@ func TestExecuteRecordsEachExecutionSeparately(t *testing.T) {
 		ids = append(ids, current.ID())
 	}
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil || len(entries) != 8 {
 		t.Fatalf("Entries() = %+v, error = %v, want four per execution", entries, err)
 	}
@@ -151,43 +150,132 @@ func TestExecuteRecordsEachExecutionSeparately(t *testing.T) {
 	}
 }
 
-func TestExecuteRecordsFailure(t *testing.T) {
+func TestExecutionFinishSeparatesWorkFailuresFromWaitErrors(t *testing.T) {
 	t.Parallel()
 
-	wantErr := errors.New("work failed")
-	executor := execution.Func(func(context.Context, execution.ExecuteParams) error {
-		return wantErr
+	for _, test := range []struct {
+		name    string
+		err     error
+		status  execution.Status
+		failure string
+	}{
+		{name: "completed", status: execution.Completed},
+		{name: "failed", err: errors.New("work failed"), status: execution.Failed, failure: "work failed"},
+		{name: "cancelled", err: context.Canceled, status: execution.Cancelled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			executor := execution.Func(func(context.Context, execution.ExecuteParams) error {
+				return test.err
+			})
+
+			opened := newExecutorSession(ctx, t, "session", entry.NewMemoryStore(), "work", executor)
+
+			current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			status, err := current.Wait(ctx)
+			if err != nil || status != test.status {
+				t.Fatalf("execution status = %q, wait error = %v", status, err)
+			}
+
+			loaded, err := current.Status()
+			if err != nil || loaded != status {
+				t.Fatalf("execution status = %q, error = %v; want %q", loaded, err, status)
+			}
+
+			entries, err := opened.Entries(ctx, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			last := entries[len(entries)-1]
+			if last.ExecutionID != current.ID() || last.Type != execution.EntryType {
+				t.Fatalf("last entry = %#v, want finished execution %q", last, current.ID())
+			}
+
+			var finished execution.Record
+			if err := json.Unmarshal(last.Payload, &finished); err != nil {
+				t.Fatal(err)
+			}
+
+			if finished.Status != status || finished.Error != test.failure {
+				t.Fatalf("persisted finish = %+v; want status %q and failure %q", finished, status, test.failure)
+			}
+		})
+	}
+}
+
+func TestExecutionCompletesWhenExecutorSucceedsAfterCancellation(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	started := make(chan struct{})
+	executor := execution.Func(func(ctx context.Context, _ execution.ExecuteParams) error {
+		close(started)
+		<-ctx.Done()
+
+		return nil
 	})
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(ctx, t, "session", entry.NewMemoryStore(), "work", executor)
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
 	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
+		t.Fatal(err)
 	}
 
-	waitExecution(t, current)
-
-	entries, err := session.Entries(context.Background(), 0)
-	if err != nil {
-		t.Fatalf("Entries() error = %v", err)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 
-	last := entries[len(entries)-1]
-	if last.ExecutionID != current.ID() || last.Type != execution.EntryType {
-		t.Fatalf("last entry = %#v, want finished execution %q", last, current.ID())
+	if err := opened.Cancel(ctx, current.ID()); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, err := current.Wait(ctx); err != nil || status != execution.Completed {
+		t.Fatalf("Wait() = %q, %v, want completed", status, err)
+	}
+}
+
+func TestExecutorCannotChangeRecordedInput(t *testing.T) {
+	t.Parallel()
+
+	executor := execution.Func(func(_ context.Context, params execution.ExecuteParams) error {
+		params.Input[0] = '2'
+
+		return nil
+	})
+	opened := newExecutorSession(t.Context(), t, "session", entry.NewMemoryStore(), "work", executor)
+
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if status, err := current.Wait(t.Context()); err != nil || status != execution.Completed {
+		t.Fatalf("Wait() = %q, %v", status, err)
+	}
+
+	entries, err := opened.Entries(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	var finished execution.Record
-	if err := json.Unmarshal(last.Payload, &finished); err != nil {
-		t.Fatalf("decode finished execution: %v", err)
+	if err := json.Unmarshal(entries[len(entries)-1].Payload, &finished); err != nil {
+		t.Fatal(err)
 	}
 
-	if got, want := finished.Status, execution.Failed; got != want {
-		t.Fatalf("execution status = %q, want %q", got, want)
-	}
-
-	if got, want := finished.Error, wantErr.Error(); got != want {
-		t.Fatalf("execution error = %q, want %q", got, want)
+	if string(finished.Input) != "1" {
+		t.Fatalf("recorded input = %s, want 1", finished.Input)
 	}
 }
 
@@ -195,26 +283,26 @@ func TestCancelActiveExecution(t *testing.T) {
 	t.Parallel()
 
 	executor := newBlockingExecutor()
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
 	<-executor.started
 
-	if err := session.Cancel(context.Background(), "other-execution"); !errors.Is(err, ErrExecutionNotActive) {
+	if err := opened.Cancel(t.Context(), "other-execution"); !errors.Is(err, session.ErrExecutionNotActive) {
 		t.Fatalf("Cancel(other) error = %v, want ErrExecutionNotActive", err)
 	}
 
-	if err := session.Cancel(context.Background(), current.ID()); err != nil {
+	if err := opened.Cancel(t.Context(), current.ID()); err != nil {
 		t.Fatalf("Cancel() error = %v", err)
 	}
 
 	waitExecution(t, current)
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Entries() error = %v", err)
 	}
@@ -228,7 +316,7 @@ func TestCancelActiveExecution(t *testing.T) {
 		t.Fatalf("execution status = %q, want %q", got, want)
 	}
 
-	if err := session.Cancel(context.Background(), current.ID()); !errors.Is(err, ErrExecutionNotActive) {
+	if err := opened.Cancel(t.Context(), current.ID()); !errors.Is(err, session.ErrExecutionNotActive) {
 		t.Fatalf("Cancel(completed) error = %v, want ErrExecutionNotActive", err)
 	}
 }
@@ -236,11 +324,11 @@ func TestCancelActiveExecution(t *testing.T) {
 func TestSessionLifetimeInterruptsActiveExecution(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	executor := newBlockingExecutor()
-	session := newExecutorSession(ctx, t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(ctx, t, "session-1", entry.NewMemoryStore(), "work", executor)
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -249,11 +337,11 @@ func TestSessionLifetimeInterruptsActiveExecution(t *testing.T) {
 	cancel()
 	waitExecution(t, current)
 
-	if status, err := current.Wait(context.Background()); err != nil || status != execution.Interrupted {
+	if status, err := current.Wait(t.Context()); err != nil || status != execution.Interrupted {
 		t.Fatalf("interrupted execution = %q, %v", status, err)
 	}
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Entries() error = %v", err)
 	}
@@ -283,20 +371,20 @@ func TestFunctionExecutionUsesSessionLifetimeAndDetachedInput(t *testing.T) {
 		return params.Events.Commit(ctx, params.ExecutionID, "function.output", params.Input)
 	})
 
-	session := newExecutorSession(context.Background(), t, "session-1", store, "function", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", store, "function", executor)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	input := map[string]int{"value": 1}
 
-	current, err := session.Execute(ctx, execution.NewRequest("function", input))
+	current, err := opened.Execute(ctx, execution.NewRequest("function", input))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	params := <-started
-	if params.SessionID != session.ID() || params.ExecutionID != current.ID() || params.Entries != store {
+	if params.SessionID != opened.ID() || params.ExecutionID != current.ID() || params.Entries != store {
 		t.Fatalf("executor parameters = %+v", params)
 	}
 
@@ -310,7 +398,7 @@ func TestFunctionExecutionUsesSessionLifetimeAndDetachedInput(t *testing.T) {
 	close(release)
 	waitExecution(t, current)
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +440,7 @@ func TestExecuteValidatesBeforeRecording(t *testing.T) {
 		return nil
 	})
 
-	session := newExecutorSession(context.Background(), t, "session-1", entry.NewMemoryStore(), "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", entry.NewMemoryStore(), "work", executor)
 
 	for _, request := range []execution.Request{
 		{},
@@ -360,19 +448,19 @@ func TestExecuteValidatesBeforeRecording(t *testing.T) {
 		{Executor: "work", Input: json.RawMessage(`invalid`)},
 		{Executor: "work", Input: make(chan int)},
 	} {
-		if _, err := session.Execute(context.Background(), request); err == nil {
+		if _, err := opened.Execute(t.Context(), request); err == nil {
 			t.Fatal("invalid request was accepted")
 		}
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := session.Execute(ctx, execution.NewRequest("work", nil)); !errors.Is(err, context.Canceled) {
+	if _, err := opened.Execute(ctx, execution.NewRequest("work", nil)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled submission = %v", err)
 	}
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("invalid request persisted: %+v, %v", entries, err)
 	}
@@ -381,7 +469,7 @@ func TestExecuteValidatesBeforeRecording(t *testing.T) {
 func TestExecutionWaitReturnsDurableStatusToIndependentClients(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	release := make(chan struct{})
@@ -394,15 +482,15 @@ func TestExecutionWaitReturnsDurableStatusToIndependentClients(t *testing.T) {
 		}
 	})
 
-	session := newExecutorSession(ctx, t, "session-1", entry.NewMemoryStore(), "work", executor)
-	defer session.Close()
+	opened := newExecutorSession(ctx, t, "session-1", entry.NewMemoryStore(), "work", executor)
+	defer opened.Close()
 
-	current, err := session.Execute(ctx, execution.NewRequest("work", nil))
+	current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	attached, err := session.Execution(ctx, current.ID())
+	attached, err := opened.Execution(ctx, current.ID())
 	if err != nil || attached != current {
 		t.Fatalf("live attachment = %v, %v", attached, err)
 	}
@@ -446,7 +534,7 @@ func TestExecutionWaitReturnsDurableStatusToIndependentClients(t *testing.T) {
 		t.Fatalf("status = %q, %v", status, err)
 	}
 
-	entries, err := session.Entries(ctx, 0)
+	entries, err := opened.Entries(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +548,7 @@ func TestExecutionWaitReturnsDurableStatusToIndependentClients(t *testing.T) {
 		t.Fatalf("persisted finish = %+v; want status %q and completion time", stored, status)
 	}
 
-	loaded, err := session.Execution(ctx, current.ID())
+	loaded, err := opened.Execution(ctx, current.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,66 +558,10 @@ func TestExecutionWaitReturnsDurableStatusToIndependentClients(t *testing.T) {
 	}
 }
 
-func TestExecutionFinishSeparatesWorkFailuresFromWaitErrors(t *testing.T) {
-	t.Parallel()
-
-	for _, test := range []struct {
-		name    string
-		err     error
-		status  execution.Status
-		failure string
-	}{
-		{name: "completed", status: execution.Completed},
-		{name: "failed", err: errors.New("work failed"), status: execution.Failed, failure: "work failed"},
-		{name: "cancelled", err: context.Canceled, status: execution.Cancelled},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-
-			executor := execution.Func(func(context.Context, execution.ExecuteParams) error {
-				return test.err
-			})
-
-			session := newExecutorSession(ctx, t, "session-1", entry.NewMemoryStore(), "work", executor)
-			defer session.Close()
-
-			current, err := session.Execute(ctx, execution.NewRequest("work", nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			status, err := current.Wait(ctx)
-			if err != nil || status != test.status {
-				t.Fatalf("execution status = %q, wait error = %v", status, err)
-			}
-
-			loaded, err := current.Status()
-			if err != nil || loaded != status {
-				t.Fatalf("execution status = %q, error = %v; want %q", loaded, err, status)
-			}
-
-			entries, err := session.Entries(ctx, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			var finished execution.Record
-			if err := json.Unmarshal(entries[len(entries)-1].Payload, &finished); err != nil {
-				t.Fatal(err)
-			}
-
-			if finished.Status != status || !strings.Contains(finished.Error, test.failure) {
-				t.Fatalf("persisted finish = %+v; want status %q and failure %q", finished, status, test.failure)
-			}
-		})
-	}
-}
-
 func TestExecutionLookupDoesNotRetryPersistence(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newFinishFailingStore(errors.New("storage unavailable"))
@@ -543,10 +575,10 @@ func TestExecutionLookupDoesNotRetryPersistence(t *testing.T) {
 		return errors.New("work failed")
 	})
 
-	session := newExecutorSession(ctx, t, "session-1", store, "work", executor)
-	defer session.Close()
+	opened := newExecutorSession(ctx, t, "session-1", store, "work", executor)
+	defer opened.Close()
 
-	current, err := session.Execute(ctx, execution.NewRequest("work", nil))
+	current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,14 +587,14 @@ func TestExecutionLookupDoesNotRetryPersistence(t *testing.T) {
 		t.Fatalf("failed persistence was not observable: %v", err)
 	}
 
-	if err := session.Cancel(ctx, current.ID()); !errors.Is(err, ErrClosed) {
+	if err := opened.Cancel(ctx, current.ID()); !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("finished work remained cancellable: %v", err)
 	}
 
 	store.failing.Store(false)
 
 	for range 3 {
-		loaded, err := session.Execution(ctx, current.ID())
+		loaded, err := opened.Execution(ctx, current.ID())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -584,7 +616,7 @@ func TestExecutionLookupDoesNotRetryPersistence(t *testing.T) {
 		t.Fatal("lookup retried persistence")
 	}
 
-	if next, err := session.Execute(ctx, execution.NewRequest("work", nil)); next != nil || !errors.Is(err, ErrClosed) {
+	if next, err := opened.Execute(ctx, execution.NewRequest("work", nil)); next != nil || !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("admission after persistence failure = %v, error = %v", next, err)
 	}
 
@@ -596,7 +628,7 @@ func TestExecutionLookupDoesNotRetryPersistence(t *testing.T) {
 func TestExecutionDoneWaitsForPersistence(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := &blockingFinishStore{
@@ -610,11 +642,11 @@ func TestExecutionDoneWaitsForPersistence(t *testing.T) {
 		return nil
 	})
 
-	session := newExecutorSession(ctx, t, "session-1", store, "work", executor)
-	defer session.Close()
+	opened := newExecutorSession(ctx, t, "session-1", store, "work", executor)
+	defer opened.Close()
 	defer release()
 
-	current, err := session.Execute(ctx, execution.NewRequest("work", nil))
+	current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,11 +680,11 @@ func TestExecutionDoneWaitsForPersistence(t *testing.T) {
 func TestExecutionLookupLeavesUnfinishedHistoryUntouched(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	store := entry.NewMemoryStore()
 
-	session := newSession(ctx, t, "session-1", store, execution.NewRegistry())
-	defer session.Close()
+	opened := newSession(ctx, t, "session-1", store, execution.NewRegistry())
+	defer opened.Close()
 
 	if _, err := store.Append(ctx, "session-1",
 		entry.Entry{ExecutionID: "old", Type: execution.EntryType, Payload: json.RawMessage(`{"id":"old","status":"running"}`)},
@@ -664,19 +696,19 @@ func TestExecutionLookupLeavesUnfinishedHistoryUntouched(t *testing.T) {
 	}
 
 	for range 3 {
-		if _, err := session.Execution(ctx, "missing"); !errors.Is(err, ErrExecutionNotFound) {
+		if _, err := opened.Execution(ctx, "missing"); !errors.Is(err, session.ErrExecutionNotFound) {
 			t.Fatalf("unknown execution = %v", err)
 		}
 
-		if _, err := session.Execution(ctx, "unfinished"); !errors.Is(err, ErrExecutionUnfinished) {
+		if _, err := opened.Execution(ctx, "unfinished"); !errors.Is(err, session.ErrExecutionUnfinished) {
 			t.Fatalf("unfinished execution = %v", err)
 		}
 
-		if _, err := session.Execution(ctx, "interrupted"); !errors.Is(err, ErrExecutionUnfinished) {
+		if _, err := opened.Execution(ctx, "interrupted"); !errors.Is(err, session.ErrExecutionUnfinished) {
 			t.Fatalf("unmanaged interrupted execution = %v", err)
 		}
 
-		old, err := session.Execution(ctx, "old")
+		old, err := opened.Execution(ctx, "old")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -685,7 +717,7 @@ func TestExecutionLookupLeavesUnfinishedHistoryUntouched(t *testing.T) {
 			t.Fatalf("old execution status = %q, %v", status, err)
 		}
 
-		entries, err := session.Entries(ctx, 0)
+		entries, err := opened.Entries(ctx, 0)
 		if err != nil || len(entries) != 4 {
 			t.Fatalf("lookup changed history = %+v, %v", entries, err)
 		}
@@ -697,7 +729,7 @@ func TestExecuteRejectsAfterTerminalPersistenceFailure(t *testing.T) {
 
 	for _, runErr := range []error{nil, errors.New("function failed")} {
 		t.Run(fmt.Sprint(runErr), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
 			store := newFinishFailingStore(errors.New("storage unavailable"))
@@ -711,11 +743,11 @@ func TestExecuteRejectsAfterTerminalPersistenceFailure(t *testing.T) {
 				return runErr
 			})
 
-			session := newExecutorSession(context.Background(), t, "session-1", store, "work", executor)
+			opened := newExecutorSession(t.Context(), t, "session-1", store, "work", executor)
 
 			request := execution.NewRequest("work", nil)
 
-			first, err := session.Execute(context.Background(), request)
+			first, err := opened.Execute(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -724,23 +756,23 @@ func TestExecuteRejectsAfterTerminalPersistenceFailure(t *testing.T) {
 				t.Fatalf("terminal persistence error = %v", err)
 			}
 
-			if err := session.Cancel(context.Background(), first.ID()); !errors.Is(err, ErrClosed) {
+			if err := opened.Cancel(t.Context(), first.ID()); !errors.Is(err, session.ErrClosed) {
 				t.Fatalf("cancel after invocation returned = %v", err)
 			}
 
-			if _, err := session.Execute(ctx, request); !errors.Is(err, ErrClosed) {
+			if _, err := opened.Execute(ctx, request); !errors.Is(err, session.ErrClosed) {
 				t.Fatalf("submission after failed commit = %v", err)
 			}
 
 			store.failing.Store(false)
 
-			if next, err := session.Execute(ctx, request); next != nil || !errors.Is(err, ErrClosed) {
+			if next, err := opened.Execute(ctx, request); next != nil || !errors.Is(err, session.ErrClosed) {
 				t.Fatalf("submission after storage recovered = %v, error = %v", next, err)
 			}
 
 			waitExecution(t, first)
 
-			entries, err := session.Entries(context.Background(), 0)
+			entries, err := opened.Entries(t.Context(), 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -755,13 +787,13 @@ func TestExecuteRejectsAfterTerminalPersistenceFailure(t *testing.T) {
 func TestExecuteDoesNotReloadExecutionState(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	store := newFinishFailingStore(nil)
 
-	session := newExecutorSession(ctx, t, "session-1", store, "work", execution.Func(
+	opened := newExecutorSession(ctx, t, "session-1", store, "work", execution.Func(
 		func(context.Context, execution.ExecuteParams) error { return nil },
 	))
-	defer session.Close()
+	defer opened.Close()
 
 	reads := store.reads.Load()
 	if reads == 0 {
@@ -769,7 +801,7 @@ func TestExecuteDoesNotReloadExecutionState(t *testing.T) {
 	}
 
 	for range 3 {
-		current, err := session.Execute(ctx, execution.NewRequest("work", nil))
+		current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -784,50 +816,7 @@ func TestExecuteDoesNotReloadExecutionState(t *testing.T) {
 	}
 }
 
-func TestExecutionRetainsStatusWhenCompletionCannotBeCommitted(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	registry := execution.NewRegistry()
-	opened := newSession(ctx, t, "session", entry.NewMemoryStore(), registry)
-
-	workErr := errors.New("work failed")
-	registry.Register("work", execution.Func(func(context.Context, execution.ExecuteParams) error {
-		opened.events.Close()
-
-		return workErr
-	}))
-
-	current, err := opened.Execute(ctx, execution.NewRequest("work", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := current.Wait(ctx); !errors.Is(err, event.ErrClosed) {
-		t.Fatalf("finish error = %v", err)
-	}
-
-	for range 3 {
-		loaded, err := opened.Execution(ctx, current.ID())
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := loaded.Status(); !errors.Is(err, event.ErrClosed) {
-			t.Fatalf("lookup lost finish error = %v", err)
-		}
-
-		if _, err := current.Wait(ctx); !errors.Is(err, event.ErrClosed) {
-			t.Fatalf("finish error changed = %v", err)
-		}
-	}
-
-	if current.record.Status != execution.Running || current.record.Error != "" {
-		t.Fatalf("uncommitted completion changed the execution: %+v", current.record)
-	}
-}
-
-func waitExecution(t *testing.T, current *Execution) {
+func waitExecution(t *testing.T, current *session.Execution) {
 	t.Helper()
 
 	select {

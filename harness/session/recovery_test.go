@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session"
 )
 
 func TestNewSettlesAbandonedExecutionBeforeReturning(t *testing.T) {
@@ -20,7 +21,7 @@ func TestNewSettlesAbandonedExecutionBeforeReturning(t *testing.T) {
 	store := newFinishFailingStore(errors.New("storage unavailable"))
 
 	broker := event.NewBroker("session-1", store)
-	if err := broker.Commit(context.Background(), "unfinished", execution.EntryType, execution.Record{
+	if err := broker.Commit(t.Context(), "unfinished", execution.EntryType, execution.Record{
 		ID: "unfinished", Executor: "removed-executor", Input: json.RawMessage(`{"value":1}`), Status: execution.Running,
 	}); err != nil {
 		t.Fatal(err)
@@ -47,9 +48,9 @@ func TestNewSettlesAbandonedExecutionBeforeReturning(t *testing.T) {
 
 	for range 2 {
 		events := event.NewBroker("session-1", store)
-		interactions := interaction.NewBroker(context.Background(), "session-1", events)
+		interactions := interaction.NewBroker(t.Context(), "session-1", events)
 
-		opened, err := New(context.Background(), "session-1", newSessionState(t, "session-1"), store, events, interactions, execution.NewRegistry())
+		opened, err := session.New(t.Context(), "session-1", newSessionState(t, "session-1"), store, events, interactions, execution.NewRegistry())
 		if opened != nil || !errors.Is(err, store.err) {
 			t.Fatalf("failed construction = %v, error = %v", opened, err)
 		}
@@ -61,23 +62,23 @@ func TestNewSettlesAbandonedExecutionBeforeReturning(t *testing.T) {
 
 	store.failing.Store(false)
 
-	session := newExecutorSession(context.Background(), t, "session-1", store, "work", executor)
-	if resumed, err := session.Resume(context.Background()); resumed != nil || err == nil {
+	opened := newExecutorSession(t.Context(), t, "session-1", store, "work", executor)
+	if resumed, err := opened.Resume(t.Context()); resumed != nil || err == nil {
 		t.Fatalf("resume with a missing executor = %v, %v", resumed, err)
 	}
 
-	if err := session.Cancel(context.Background(), "unfinished"); err != nil {
+	if err := opened.Cancel(t.Context(), "unfinished"); err != nil {
 		t.Fatal(err)
 	}
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	waitExecution(t, current)
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil || len(entries) != 6 {
 		t.Fatalf("recovered journal = %+v, %v", entries, err)
 	}
@@ -98,25 +99,25 @@ func TestNewPreservesCompletedExecution(t *testing.T) {
 	store := entry.NewMemoryStore()
 
 	broker := event.NewBroker("session-1", store)
-	if err := broker.Commit(context.Background(), "completed", execution.EntryType, execution.Record{ID: "completed", Status: execution.Running}); err != nil {
+	if err := broker.Commit(t.Context(), "completed", execution.EntryType, execution.Record{ID: "completed", Status: execution.Running}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := broker.Commit(context.Background(), "completed", execution.EntryType, execution.Record{ID: "completed", Status: execution.Completed}); err != nil {
+	if err := broker.Commit(t.Context(), "completed", execution.EntryType, execution.Record{ID: "completed", Status: execution.Completed}); err != nil {
 		t.Fatal(err)
 	}
 
 	executor := execution.Func(func(context.Context, execution.ExecuteParams) error { return nil })
-	session := newExecutorSession(context.Background(), t, "session-1", store, "work", executor)
+	opened := newExecutorSession(t.Context(), t, "session-1", store, "work", executor)
 
-	current, err := session.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	waitExecution(t, current)
 
-	entries, err := session.Entries(context.Background(), 0)
+	entries, err := opened.Entries(t.Context(), 0)
 	if err != nil || len(entries) != 5 {
 		t.Fatalf("completed execution changed: %+v, %v", entries, err)
 	}
@@ -125,7 +126,7 @@ func TestNewPreservesCompletedExecution(t *testing.T) {
 func TestNewRestoresQueueUntilExplicitResume(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := entry.NewMemoryStore()
@@ -160,7 +161,7 @@ func TestNewRestoresQueueUntilExplicitResume(t *testing.T) {
 	for range 2 {
 		opened := newExecutorSession(ctx, t, "session", store, "work", executor)
 
-		var restored []*Execution
+		var restored []*session.Execution
 
 		for i, id := range []string{"running", "second", "third"} {
 			pending, err := opened.Execution(ctx, id)
@@ -183,7 +184,7 @@ func TestNewRestoresQueueUntilExplicitResume(t *testing.T) {
 		opened.Close()
 
 		for _, pending := range restored {
-			if _, err := pending.Wait(ctx); !errors.Is(err, ErrClosed) {
+			if _, err := pending.Wait(ctx); !errors.Is(err, session.ErrClosed) {
 				t.Fatalf("closed runtime did not release execution %s: %v", pending.ID(), err)
 			}
 		}
@@ -271,7 +272,7 @@ func TestNewRestoresQueueUntilExplicitResume(t *testing.T) {
 func TestNewRetriesPartialRecovery(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	entries := entry.NewMemoryStore()
 	broker := event.NewBroker("session", entries)
 
@@ -290,7 +291,7 @@ func TestNewRetriesPartialRecovery(t *testing.T) {
 
 	events := event.NewBroker("session", store)
 
-	opened, err := New(ctx, "session", newSessionState(t, "session"), store, events, interaction.NewBroker(ctx, "session", events), execution.NewRegistry())
+	opened, err := session.New(ctx, "session", newSessionState(t, "session"), store, events, interaction.NewBroker(ctx, "session", events), execution.NewRegistry())
 	if opened != nil || !errors.Is(err, failure) {
 		t.Fatalf("partial recovery = %v, %v", opened, err)
 	}
@@ -305,8 +306,8 @@ func TestNewRetriesPartialRecovery(t *testing.T) {
 	}
 
 	for range 2 {
-		session := newSession(ctx, t, "session", store, execution.NewRegistry())
-		session.Close()
+		opened := newSession(ctx, t, "session", store, execution.NewRegistry())
+		opened.Close()
 	}
 
 	recovered, err := entries.List(ctx, "session", 0)

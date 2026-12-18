@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
@@ -10,6 +11,8 @@ import (
 	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
+
+var ErrClosed = errors.New("session is closed")
 
 type Session struct {
 	ctx    context.Context
@@ -23,11 +26,10 @@ type Session struct {
 	interactions interaction.Broker
 	executors    execution.Resolver
 
+	mu       sync.Mutex
 	current  *Execution
 	queue    []*Execution
 	steering []execution.Request
-
-	mu sync.Mutex
 }
 
 func New(
@@ -83,19 +85,11 @@ func (s *Session) Subscribe(ctx context.Context, afterID uint64) (event.Subscrip
 	return s.events.Subscribe(ctx, afterID)
 }
 
-func (s *Session) Emit(
-	ctx context.Context,
-	executionID, eventType string,
-	payload any,
-) error {
+func (s *Session) Emit(ctx context.Context, executionID, eventType string, payload any) error {
 	return s.events.Emit(ctx, executionID, eventType, payload)
 }
 
-func (s *Session) Commit(
-	ctx context.Context,
-	executionID, entryType string,
-	payloads ...any,
-) error {
+func (s *Session) Commit(ctx context.Context, executionID, entryType string, payloads ...any) error {
 	return s.events.Commit(ctx, executionID, entryType, payloads...)
 }
 
@@ -104,13 +98,9 @@ func (s *Session) Close() {
 	s.cancel()
 
 	current := s.current
-	if current != nil && current.record.Status != execution.Running {
-		current = nil
-	}
-
 	s.mu.Unlock()
 
-	if current != nil {
+	if current != nil && current.snapshot().Status == execution.Running {
 		<-current.Done()
 	}
 
@@ -118,6 +108,18 @@ func (s *Session) Close() {
 	defer s.mu.Unlock()
 
 	s.halt(ErrClosed)
+}
+
+func (s *Session) checkOpen(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if s.ctx.Err() != nil {
+		return ErrClosed
+	}
+
+	return nil
 }
 
 func (s *Session) halt(err error) {

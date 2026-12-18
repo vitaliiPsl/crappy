@@ -2,14 +2,13 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/vitaliipsl/crappy/harness/execution"
 )
 
 func (s *Session) restore(ctx context.Context) error {
-	entries, err := s.entries.List(ctx, s.id, 0)
+	entries, err := s.Entries(ctx, 0)
 	if err != nil {
 		return err
 	}
@@ -23,9 +22,9 @@ func (s *Session) restore(ctx context.Context) error {
 			continue
 		}
 
-		var record execution.Record
-		if err := json.Unmarshal(value.Payload, &record); err != nil {
-			return fmt.Errorf("decode execution %s: %w", value.ExecutionID, err)
+		record, err := decodeExecution(value)
+		if err != nil {
+			return err
 		}
 
 		if _, seen := latest[record.ID]; !seen {

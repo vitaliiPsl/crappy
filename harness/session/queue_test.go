@@ -1,4 +1,4 @@
-package session
+package session_test
 
 import (
 	"context"
@@ -13,12 +13,13 @@ import (
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/harness/session"
 )
 
 func TestQueueAdvancesAfterCancellationCleanupAndPersistence(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	started := make(chan string, 3)
@@ -116,7 +117,7 @@ func TestQueueAdvancesAfterCancellationCleanupAndPersistence(t *testing.T) {
 func TestQueuePreservesOrderAndSkipsCancelledRequests(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	started := make(chan string, 4)
@@ -143,7 +144,7 @@ func TestQueuePreservesOrderAndSkipsCancelledRequests(t *testing.T) {
 	})
 	opened := newExecutorSession(ctx, t, "session", entry.NewMemoryStore(), "work", executor)
 
-	var accepted []*Execution
+	var accepted []*session.Execution
 
 	for _, input := range []string{"first", "second", "cancelled", "fourth"} {
 		current, err := opened.Execute(ctx, execution.NewRequest("work", input))
@@ -212,7 +213,7 @@ func TestQueuePreservesOrderAndSkipsCancelledRequests(t *testing.T) {
 func TestConcurrentSubmissionsFollowDurableQueueOrder(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	release := make(chan struct{})
@@ -233,7 +234,7 @@ func TestConcurrentSubmissionsFollowDurableQueueOrder(t *testing.T) {
 		}
 	})
 	opened := newExecutorSession(ctx, t, "session", entry.NewMemoryStore(), "work", executor)
-	accepted := make(chan *Execution, 20)
+	accepted := make(chan *session.Execution, 20)
 
 	var clients sync.WaitGroup
 
@@ -288,7 +289,7 @@ func TestConcurrentSubmissionsFollowDurableQueueOrder(t *testing.T) {
 func TestQueueStopsAfterTerminalPersistenceFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newFinishFailingStore(errors.New("storage unavailable"))
@@ -322,7 +323,7 @@ func TestQueueStopsAfterTerminalPersistenceFailure(t *testing.T) {
 
 	close(release)
 
-	for _, current := range []*Execution{first, second} {
+	for _, current := range []*session.Execution{first, second} {
 		if _, err := current.Wait(ctx); !errors.Is(err, store.err) {
 			t.Fatalf("persistence failure = %v", err)
 		}
@@ -335,7 +336,7 @@ func TestQueueStopsAfterTerminalPersistenceFailure(t *testing.T) {
 	store.failing.Store(false)
 	restored := newExecutorSession(ctx, t, "session", store, "work", executor)
 
-	for i, current := range []*Execution{first, second} {
+	for i, current := range []*session.Execution{first, second} {
 		interrupted, err := restored.Execution(ctx, current.ID())
 		if err != nil {
 			t.Fatal(err)
@@ -361,7 +362,7 @@ func TestQueueAdmissionAndStartRequirePersistence(t *testing.T) {
 
 	for _, status := range []execution.Status{execution.Queued, execution.Running} {
 		t.Run(string(status), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
 			store := newQueueFailingStore(status)
@@ -400,8 +401,8 @@ func TestQueueAdmissionAndStartRequirePersistence(t *testing.T) {
 
 			restored := newExecutorSession(ctx, t, "session", store, "work", executor)
 			if status == execution.Queued {
-				if restored.current != nil || len(restored.queue) != 0 {
-					t.Fatal("failed admission created queued work")
+				if _, err := restored.Resume(ctx); !errors.Is(err, session.ErrExecutionNotResumable) {
+					t.Fatalf("Resume() after failed admission = %v", err)
 				}
 
 				return
@@ -422,7 +423,7 @@ func TestQueueAdmissionAndStartRequirePersistence(t *testing.T) {
 func TestQueuedCancellationRequiresPersistence(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newQueueFailingStore(execution.Cancelled)
@@ -471,7 +472,7 @@ func TestQueuedCancellationRequiresPersistence(t *testing.T) {
 func TestShutdownBeforeDurableStartPreservesQueuedRequest(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	lifetime, shutdown := context.WithCancel(ctx)
@@ -487,7 +488,7 @@ func TestShutdownBeforeDurableStartPreservesQueuedRequest(t *testing.T) {
 		return nil
 	})
 	opened := newExecutorSession(lifetime, t, "session", store, "work", executor)
-	accepted := make(chan *Execution, 1)
+	accepted := make(chan *session.Execution, 1)
 
 	admissionErrors := make(chan error, 1)
 	go func() {
@@ -505,7 +506,7 @@ func TestShutdownBeforeDurableStartPreservesQueuedRequest(t *testing.T) {
 
 	shutdown()
 
-	var current *Execution
+	var current *session.Execution
 	select {
 	case current = <-accepted:
 	case <-ctx.Done():
@@ -550,7 +551,7 @@ func TestShutdownBeforeDurableStartPreservesQueuedRequest(t *testing.T) {
 func TestResumeRequiresDurableStart(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newQueueFailingStore(execution.Running)
@@ -610,7 +611,7 @@ func TestResumeRequiresDurableStart(t *testing.T) {
 		t.Fatal("resume replaced the restored execution handle")
 	}
 
-	if duplicate, err := opened.Resume(ctx); duplicate != nil || !errors.Is(err, ErrExecutionNotResumable) {
+	if duplicate, err := opened.Resume(ctx); duplicate != nil || !errors.Is(err, session.ErrExecutionNotResumable) {
 		t.Fatalf("duplicate resume = %v, %v", duplicate, err)
 	}
 
@@ -620,13 +621,13 @@ func TestResumeRequiresDurableStart(t *testing.T) {
 		t.Fatalf("resumed work = %q, %v", status, err)
 	}
 
-	if duplicate, err := opened.Resume(ctx); duplicate != nil || !errors.Is(err, ErrExecutionNotResumable) {
+	if duplicate, err := opened.Resume(ctx); duplicate != nil || !errors.Is(err, session.ErrExecutionNotResumable) {
 		t.Fatalf("completed resume = %v, %v", duplicate, err)
 	}
 
 	opened.Close()
 
-	if resumed, err := opened.Resume(ctx); resumed != nil || !errors.Is(err, ErrClosed) {
+	if resumed, err := opened.Resume(ctx); resumed != nil || !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("closed resume = %v, %v", resumed, err)
 	}
 }
@@ -634,7 +635,7 @@ func TestResumeRequiresDurableStart(t *testing.T) {
 func TestCancelInterruptedExecutionAdvancesQueueAfterCommit(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newQueueFailingStore(execution.Cancelled)
