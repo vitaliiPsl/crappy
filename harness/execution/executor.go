@@ -30,10 +30,6 @@ type Executor interface {
 	Execute(context.Context, ExecuteParams) error
 }
 
-type Resolver interface {
-	Resolve(name string) (Executor, error)
-}
-
 type Func func(context.Context, ExecuteParams) error
 
 func (f Func) Execute(ctx context.Context, params ExecuteParams) error {

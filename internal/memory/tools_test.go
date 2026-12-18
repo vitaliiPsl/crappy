@@ -9,10 +9,7 @@ import (
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
-	"github.com/vitaliipsl/crappy-memory/index/bm25"
 	corememory "github.com/vitaliipsl/crappy-memory/memory"
-	"github.com/vitaliipsl/crappy-memory/pipeline"
-	jsonstore "github.com/vitaliipsl/crappy-memory/storage/json"
 )
 
 func TestToolsPersistRecallCorrectAndForget(t *testing.T) {
@@ -181,25 +178,12 @@ func TestToolsSelectNamespaces(t *testing.T) {
 func openMemory(t *testing.T, path string) *corememory.Memory {
 	t.Helper()
 
-	store, err := jsonstore.New(path)
+	memories, err := Open(t.Context(), Config{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	index, err := bm25.New(t.Context(), store)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	search, err := pipeline.New(store, pipeline.WithRetrievers(index))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return corememory.New(store,
-		corememory.WithIndexer(index, func(_ context.Context, err error) { t.Error(err) }),
-		corememory.WithPipeline(search),
-	)
+	return memories
 }
 
 func findTool(t *testing.T, tools []kit.Tool, name string) kit.Tool {

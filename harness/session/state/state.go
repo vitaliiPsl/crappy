@@ -6,13 +6,13 @@ import (
 	"fmt"
 )
 
+var _ State = (*Accessor)(nil)
+
 type State interface {
 	Get(ctx context.Context, key string, target any) (bool, error)
 	Set(ctx context.Context, key string, value any) error
 	Delete(ctx context.Context, key string) error
 }
-
-var _ State = (*Accessor)(nil)
 
 type Accessor struct {
 	store     Store
@@ -50,9 +50,9 @@ func (s *Accessor) Set(ctx context.Context, key string, value any) error {
 		return err
 	}
 
-	encoded, err := json.Marshal(value)
+	encoded, err := encodeValue(key, value)
 	if err != nil {
-		return fmt.Errorf("encode session value %q: %w", key, err)
+		return err
 	}
 
 	return s.store.Update(ctx, s.sessionID, func(record *Record) error {

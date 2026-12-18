@@ -1,11 +1,7 @@
 package state
 
 import (
-	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
-	"slices"
 	"sync"
 )
 
@@ -33,7 +29,7 @@ func (s *MemoryStore) Get(ctx context.Context, sessionID string) (Record, error)
 		return Record{}, ErrNotFound
 	}
 
-	return copyRecord(record), nil
+	return record.clone(), nil
 }
 
 func (s *MemoryStore) Save(ctx context.Context, record Record) error {
@@ -48,7 +44,7 @@ func (s *MemoryStore) Save(ctx context.Context, record Record) error {
 		return err
 	}
 
-	s.records[record.ID] = copyRecord(record)
+	s.records[record.ID] = record.clone()
 
 	return nil
 }
@@ -66,7 +62,7 @@ func (s *MemoryStore) Update(ctx context.Context, sessionID string, update func(
 		return ErrNotFound
 	}
 
-	record = copyRecord(record)
+	record = record.clone()
 	if err := update(&record); err != nil {
 		return err
 	}
@@ -75,7 +71,7 @@ func (s *MemoryStore) Update(ctx context.Context, sessionID string, update func(
 		return err
 	}
 
-	s.records[sessionID] = copyRecord(record)
+	s.records[sessionID] = record.clone()
 
 	return nil
 }
@@ -90,12 +86,10 @@ func (s *MemoryStore) List(ctx context.Context) ([]Record, error) {
 
 	records := make([]Record, 0, len(s.records))
 	for _, record := range s.records {
-		records = append(records, copyRecord(record))
+		records = append(records, record.clone())
 	}
 
-	slices.SortFunc(records, func(a, b Record) int {
-		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
-	})
+	SortByRecency(records)
 
 	return records, nil
 }
@@ -115,19 +109,4 @@ func (s *MemoryStore) Delete(ctx context.Context, sessionID string) error {
 	delete(s.records, sessionID)
 
 	return nil
-}
-
-func copyRecord(record Record) Record {
-	if record.Values == nil {
-		return record
-	}
-
-	values := make(map[string]json.RawMessage, len(record.Values))
-	for key, value := range record.Values {
-		values[key] = bytes.Clone(value)
-	}
-
-	record.Values = values
-
-	return record
 }

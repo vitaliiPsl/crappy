@@ -5,6 +5,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/x/tool"
 
 	corememory "github.com/vitaliipsl/crappy-memory/memory"
+	"github.com/vitaliipsl/crappy-memory/retrieval"
 )
 
 type listInput struct {
@@ -52,7 +53,7 @@ func NewTools(memory *corememory.Memory, directory, source string) []kit.Tool {
 					scopes = []string{scope}
 				}
 
-				return memory.Search(run.Context, input.Query, corememory.WithScopes(scopes...), corememory.WithLimit(input.Limit))
+				return memory.Search(run.Context, input.Query, retrieval.WithScopes(scopes...), retrieval.WithLimit(input.Limit))
 			}),
 		tool.MustNew("memory_list", "Browse a page of memory previews in ID order. Follow next_id with after_id to continue; use memory_get for full contents.",
 			func(run *kit.RunContext, input listInput) (catalogPage, error) {

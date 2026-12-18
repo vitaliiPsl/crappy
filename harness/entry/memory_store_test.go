@@ -1,18 +1,21 @@
-package entry
+package entry_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sync"
 	"testing"
+
+	"github.com/vitaliipsl/crappy/harness/entry"
 )
 
 func TestMemoryStoreAppendAndList(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
-	input := []Entry{
+	store := entry.NewMemoryStore()
+	input := []entry.Entry{
 		{
 			ExecutionID: "execution-1",
 			Type:        "user.message",
@@ -25,7 +28,7 @@ func TestMemoryStoreAppendAndList(t *testing.T) {
 		},
 	}
 
-	appended, err := store.Append(context.Background(), "session-1", input...)
+	appended, err := store.Append(t.Context(), "session-1", input...)
 	if err != nil {
 		t.Fatalf("Append() error = %v", err)
 	}
@@ -48,7 +51,7 @@ func TestMemoryStoreAppendAndList(t *testing.T) {
 		}
 	}
 
-	listed, err := store.List(context.Background(), "session-1", 1)
+	listed, err := store.List(t.Context(), "session-1", 1)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -58,22 +61,38 @@ func TestMemoryStoreAppendAndList(t *testing.T) {
 	}
 }
 
+func TestMemoryStoreListAtOrPastEnd(t *testing.T) {
+	t.Parallel()
+
+	store := entry.NewMemoryStore()
+	if _, err := store.Append(t.Context(), "session", entry.Entry{Type: "message"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cursor := range []uint64{1, 2, math.MaxUint64} {
+		entries, err := store.List(t.Context(), "session", cursor)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("List(after %d) = %+v, %v", cursor, entries, err)
+		}
+	}
+}
+
 func TestMemoryStoreKeepsSessionsSeparate(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
+	store := entry.NewMemoryStore()
 
-	entry := Entry{Type: "compaction", Payload: json.RawMessage(`{}`)}
-	if _, err := store.Append(context.Background(), "session-1", entry); err != nil {
+	input := entry.Entry{Type: "compaction", Payload: json.RawMessage(`{}`)}
+	if _, err := store.Append(t.Context(), "session-1", input); err != nil {
 		t.Fatalf("Append(session-1) error = %v", err)
 	}
 
-	if _, err := store.Append(context.Background(), "session-2", entry); err != nil {
+	if _, err := store.Append(t.Context(), "session-2", input); err != nil {
 		t.Fatalf("Append(session-2) error = %v", err)
 	}
 
 	for _, sessionID := range []string{"session-1", "session-2"} {
-		entries, err := store.List(context.Background(), sessionID, 0)
+		entries, err := store.List(t.Context(), sessionID, 0)
 		if err != nil {
 			t.Fatalf("List(%s) error = %v", sessionID, err)
 		}
@@ -91,10 +110,10 @@ func TestMemoryStoreKeepsSessionsSeparate(t *testing.T) {
 func TestMemoryStoreOwnsPayloads(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
+	store := entry.NewMemoryStore()
 	payload := json.RawMessage(`{"value":1}`)
 
-	appended, err := store.Append(context.Background(), "session-1", Entry{
+	appended, err := store.Append(t.Context(), "session-1", entry.Entry{
 		Type:    "value.changed",
 		Payload: payload,
 	})
@@ -105,7 +124,7 @@ func TestMemoryStoreOwnsPayloads(t *testing.T) {
 	payload[0] = '['
 	appended[0].Payload[0] = '['
 
-	listed, err := store.List(context.Background(), "session-1", 0)
+	listed, err := store.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -116,7 +135,7 @@ func TestMemoryStoreOwnsPayloads(t *testing.T) {
 
 	listed[0].Payload[0] = '['
 
-	listedAgain, err := store.List(context.Background(), "session-1", 0)
+	listedAgain, err := store.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatalf("second List() error = %v", err)
 	}
@@ -129,46 +148,46 @@ func TestMemoryStoreOwnsPayloads(t *testing.T) {
 func TestMemoryStoreHonorsCanceledContext(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
-	ctx, cancel := context.WithCancel(context.Background())
+	store := entry.NewMemoryStore()
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := store.Append(ctx, "session-1", Entry{}); !errors.Is(err, context.Canceled) {
+	if _, err := store.Append(ctx, "session-1", entry.Entry{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Append() error = %v, want context.Canceled", err)
 	}
 
 	if _, err := store.List(ctx, "session-1", 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("List() error = %v, want context.Canceled", err)
 	}
+
+	if _, _, err := store.Latest(ctx, "session-1", "a"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Latest() error = %v, want context.Canceled", err)
+	}
 }
 
 func TestMemoryStoreConcurrentAppend(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
+	store := entry.NewMemoryStore()
 
 	const count = 100
 
 	var wg sync.WaitGroup
 	for range count {
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-
-			_, err := store.Append(context.Background(), "session-1", Entry{
+		wg.Go(func() {
+			_, err := store.Append(t.Context(), "session-1", entry.Entry{
 				Type:    "test.entry",
 				Payload: json.RawMessage(`{}`),
 			})
 			if err != nil {
 				t.Errorf("Append() error = %v", err)
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
 
-	entries, err := store.List(context.Background(), "session-1", 0)
+	entries, err := store.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -187,16 +206,16 @@ func TestMemoryStoreConcurrentAppend(t *testing.T) {
 func TestMemoryStoreLatest(t *testing.T) {
 	t.Parallel()
 
-	store := NewMemoryStore()
-	if _, err := store.Append(context.Background(), "session-1",
-		Entry{Type: "a", Payload: json.RawMessage(`1`)},
-		Entry{Type: "b", Payload: json.RawMessage(`2`)},
-		Entry{Type: "a", Payload: json.RawMessage(`3`)},
+	store := entry.NewMemoryStore()
+	if _, err := store.Append(t.Context(), "session-1",
+		entry.Entry{Type: "a", Payload: json.RawMessage(`1`)},
+		entry.Entry{Type: "b", Payload: json.RawMessage(`2`)},
+		entry.Entry{Type: "a", Payload: json.RawMessage(`3`)},
 	); err != nil {
 		t.Fatalf("Append() error = %v", err)
 	}
 
-	latest, ok, err := store.Latest(context.Background(), "session-1", "a")
+	latest, ok, err := store.Latest(t.Context(), "session-1", "a")
 	if err != nil || !ok {
 		t.Fatalf("Latest() = %v, %v, want entry", ok, err)
 	}
@@ -205,7 +224,14 @@ func TestMemoryStoreLatest(t *testing.T) {
 		t.Fatalf("Latest() = %#v, want entry 3", latest)
 	}
 
-	if _, ok, err := store.Latest(context.Background(), "session-1", "missing"); err != nil || ok {
+	latest.Payload[0] = '9'
+
+	again, ok, err := store.Latest(t.Context(), "session-1", "a")
+	if err != nil || !ok || string(again.Payload) != "3" {
+		t.Fatalf("Latest after result mutation = %+v, %v, %v", again, ok, err)
+	}
+
+	if _, ok, err := store.Latest(t.Context(), "session-1", "missing"); err != nil || ok {
 		t.Fatalf("Latest(missing) = %v, %v, want not found", ok, err)
 	}
 }

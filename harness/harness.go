@@ -2,13 +2,9 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
-	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
@@ -129,24 +125,9 @@ func (h *Harness) CreateSession(ctx context.Context, values map[string]any) (*se
 		return nil, err
 	}
 
-	now := time.Now().UTC()
-
-	record := state.Record{
-		ID:        uuid.NewString(),
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	if len(values) > 0 {
-		record.Values = make(map[string]json.RawMessage, len(values))
-	}
-
-	for key, value := range values {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, fmt.Errorf("encode session value %q: %w", key, err)
-		}
-
-		record.Values[key] = encoded
+	record, err := state.NewRecord(values)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := h.sessions.Save(ctx, record); err != nil {

@@ -1,43 +1,49 @@
-package state
+package state_test
 
 import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
 func TestStateValuesAreIndependent(t *testing.T) {
-	ctx := context.Background()
-	state := newTestState(t)
+	t.Parallel()
+
+	ctx := t.Context()
+	accessor := newTestState(t)
 
 	input := map[string][]string{"paths": {"original"}}
-	if err := state.Set(ctx, "context", input); err != nil {
+	if err := accessor.Set(ctx, "context", input); err != nil {
 		t.Fatal(err)
 	}
 
 	input["paths"][0] = "mutated input"
 
 	var output map[string][]string
-	if found, err := state.Get(ctx, "context", &output); err != nil || !found || output["paths"][0] != "original" {
+	if found, err := accessor.Get(ctx, "context", &output); err != nil || !found || output["paths"][0] != "original" {
 		t.Fatalf("value = %v, found = %v, error = %v", output, found, err)
 	}
 
 	output["paths"][0] = "mutated output"
-	if found, err := state.Get(ctx, "context", &output); err != nil || !found || output["paths"][0] != "original" {
+	if found, err := accessor.Get(ctx, "context", &output); err != nil || !found || output["paths"][0] != "original" {
 		t.Fatalf("value = %v, found = %v, error = %v", output, found, err)
 	}
 
-	if err := state.Delete(ctx, "context"); err != nil {
+	if err := accessor.Delete(ctx, "context"); err != nil {
 		t.Fatal(err)
 	}
 
-	if found, err := state.Get(ctx, "context", &output); err != nil || found {
+	if found, err := accessor.Get(ctx, "context", &output); err != nil || found {
 		t.Fatalf("deleted value: found = %v, error = %v", found, err)
 	}
 }
 
 func TestStateRejectsInvalidOperationsWithoutChangingValues(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+
+	ctx := t.Context()
 
 	accessor := newTestState(t)
 	if err := accessor.Set(ctx, "value", "original"); err != nil {
@@ -60,7 +66,9 @@ func TestStateRejectsInvalidOperationsWithoutChangingValues(t *testing.T) {
 }
 
 func TestStateRejectsCanceledOperations(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+
+	ctx := t.Context()
 
 	accessor := newTestState(t)
 	if err := accessor.Set(ctx, "value", "original"); err != nil {
@@ -89,7 +97,9 @@ func TestStateRejectsCanceledOperations(t *testing.T) {
 }
 
 func TestStateDistinguishesNullFromMissing(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+
+	ctx := t.Context()
 	accessor := newTestState(t)
 
 	value := "unchanged"
@@ -108,40 +118,42 @@ func TestStateDistinguishesNullFromMissing(t *testing.T) {
 }
 
 func TestStateRejectsOperationsAfterSessionDeletion(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
 
-	store := NewMemoryStore()
-	if err := store.Save(ctx, Record{ID: "session"}); err != nil {
+	ctx := t.Context()
+
+	store := state.NewMemoryStore()
+	if err := store.Save(ctx, state.Record{ID: "session"}); err != nil {
 		t.Fatal(err)
 	}
 
-	accessor := New(store, "session")
+	accessor := state.New(store, "session")
 
 	if err := store.Delete(ctx, "session"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := accessor.Set(ctx, "value", "resurrected"); !errors.Is(err, ErrNotFound) {
+	if err := accessor.Set(ctx, "value", "resurrected"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("Set after session deletion = %v", err)
 	}
 
 	var value string
-	if _, err := accessor.Get(ctx, "value", &value); !errors.Is(err, ErrNotFound) {
+	if _, err := accessor.Get(ctx, "value", &value); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("Get after session deletion = %v", err)
 	}
 
-	if err := accessor.Delete(ctx, "value"); !errors.Is(err, ErrNotFound) {
+	if err := accessor.Delete(ctx, "value"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("Delete after session deletion = %v", err)
 	}
 }
 
-func newTestState(t *testing.T) State {
+func newTestState(t *testing.T) state.State {
 	t.Helper()
 
-	store := NewMemoryStore()
-	if err := store.Save(context.Background(), Record{ID: "session"}); err != nil {
+	store := state.NewMemoryStore()
+	if err := store.Save(t.Context(), state.Record{ID: "session"}); err != nil {
 		t.Fatal(err)
 	}
 
-	return New(store, "session")
+	return state.New(store, "session")
 }

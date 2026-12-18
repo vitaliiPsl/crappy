@@ -5,6 +5,12 @@ import (
 	"sync"
 )
 
+var _ Resolver = (*Registry)(nil)
+
+type Resolver interface {
+	Resolve(name string) (Executor, error)
+}
+
 type Registry struct {
 	mu        sync.RWMutex
 	executors map[string]Executor

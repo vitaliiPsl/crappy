@@ -1,4 +1,4 @@
-package state
+package state_test
 
 import (
 	"context"
@@ -8,13 +8,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
 func TestMemoryStoreOwnsRecordValues(t *testing.T) {
-	ctx := context.Background()
-	store := NewMemoryStore()
+	t.Parallel()
 
-	record := Record{ID: "session", Values: map[string]json.RawMessage{"value": json.RawMessage(`"original"`)}}
+	ctx := t.Context()
+	store := state.NewMemoryStore()
+
+	record := state.Record{ID: "session", Values: map[string]json.RawMessage{"value": json.RawMessage(`"original"`)}}
 	if err := store.Save(ctx, record); err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +49,8 @@ func TestMemoryStoreOwnsRecordValues(t *testing.T) {
 
 	listed[0].Values["value"][1] = 'x'
 
-	var retained *Record
-	if err := store.Update(ctx, record.ID, func(value *Record) error {
+	var retained *state.Record
+	if err := store.Update(ctx, record.ID, func(value *state.Record) error {
 		retained = value
 
 		return nil
@@ -67,10 +71,12 @@ func TestMemoryStoreOwnsRecordValues(t *testing.T) {
 }
 
 func TestMemoryStoreUpdatesRecordsAtomically(t *testing.T) {
-	ctx := context.Background()
-	store := NewMemoryStore()
+	t.Parallel()
 
-	original := Record{
+	ctx := t.Context()
+	store := state.NewMemoryStore()
+
+	original := state.Record{
 		ID:        "session",
 		UpdatedAt: time.Date(2026, 10, 28, 0, 0, 0, 0, time.UTC),
 		Values:    map[string]json.RawMessage{"value": json.RawMessage(`"original"`)},
@@ -80,7 +86,7 @@ func TestMemoryStoreUpdatesRecordsAtomically(t *testing.T) {
 	}
 
 	updateErr := errors.New("update failed")
-	if err := store.Update(ctx, original.ID, func(record *Record) error {
+	if err := store.Update(ctx, original.ID, func(record *state.Record) error {
 		record.UpdatedAt = record.UpdatedAt.Add(time.Hour)
 		record.Values["value"][1] = 'x'
 
@@ -92,7 +98,7 @@ func TestMemoryStoreUpdatesRecordsAtomically(t *testing.T) {
 	canceled, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	if err := store.Update(canceled, original.ID, func(record *Record) error {
+	if err := store.Update(canceled, original.ID, func(record *state.Record) error {
 		cancel()
 
 		record.UpdatedAt = record.UpdatedAt.Add(time.Hour)
@@ -112,21 +118,23 @@ func TestMemoryStoreUpdatesRecordsAtomically(t *testing.T) {
 		t.Fatalf("failed update changed record: %+v", loaded)
 	}
 
-	if err := store.Update(ctx, "missing", func(*Record) error {
+	if err := store.Update(ctx, "missing", func(*state.Record) error {
 		t.Error("update ran for a missing session")
 
 		return nil
-	}); !errors.Is(err, ErrNotFound) {
+	}); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("missing update = %v", err)
 	}
 }
 
 func TestMemoryStoreConcurrentUpdatesAndIsolation(t *testing.T) {
-	ctx := context.Background()
-	store := NewMemoryStore()
+	t.Parallel()
+
+	ctx := t.Context()
+	store := state.NewMemoryStore()
 
 	for _, id := range []string{"first", "second"} {
-		if err := store.Save(ctx, Record{ID: id}); err != nil {
+		if err := store.Save(ctx, state.Record{ID: id}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,7 +143,7 @@ func TestMemoryStoreConcurrentUpdatesAndIsolation(t *testing.T) {
 	for index := range 24 {
 		updates.Go(func() {
 			key := fmt.Sprintf("key-%d", index)
-			if err := store.Update(ctx, "first", func(record *Record) error {
+			if err := store.Update(ctx, "first", func(record *state.Record) error {
 				if record.Values == nil {
 					record.Values = make(map[string]json.RawMessage)
 				}
@@ -170,5 +178,31 @@ func TestMemoryStoreConcurrentUpdatesAndIsolation(t *testing.T) {
 
 	if len(second.Values) != 0 {
 		t.Fatalf("values leaked to another session: %+v", second.Values)
+	}
+}
+
+func TestMemoryStoreListsMostRecentlyUpdatedFirst(t *testing.T) {
+	t.Parallel()
+
+	store := state.NewMemoryStore()
+
+	now := time.Now()
+	for _, record := range []state.Record{
+		{ID: "b", UpdatedAt: now},
+		{ID: "c", UpdatedAt: now.Add(time.Hour)},
+		{ID: "a", UpdatedAt: now},
+	} {
+		if err := store.Save(t.Context(), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	records, err := store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(records) != 3 || records[0].ID != "c" || records[1].ID != "a" || records[2].ID != "b" {
+		t.Fatalf("List() = %+v, want c, a, b", records)
 	}
 }

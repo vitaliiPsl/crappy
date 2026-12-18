@@ -1,14 +1,12 @@
 package jsonl
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
@@ -120,9 +118,7 @@ func (s *sessionStore) List(ctx context.Context) ([]state.Record, error) {
 		states = append(states, record)
 	}
 
-	slices.SortFunc(states, func(a, b state.Record) int {
-		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
-	})
+	state.SortByRecency(states)
 
 	return states, nil
 }

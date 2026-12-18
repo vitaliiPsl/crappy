@@ -2,19 +2,10 @@ package state
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"time"
 )
 
 var ErrNotFound = errors.New("session not found")
-
-type Record struct {
-	ID        string                     `json:"id"`
-	CreatedAt time.Time                  `json:"created_at"`
-	UpdatedAt time.Time                  `json:"updated_at"`
-	Values    map[string]json.RawMessage `json:"values,omitempty"`
-}
 
 type Store interface {
 	Get(ctx context.Context, sessionID string) (Record, error)

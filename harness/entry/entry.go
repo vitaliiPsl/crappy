@@ -15,3 +15,9 @@ type Entry struct {
 
 	CreatedAt time.Time `json:"created_at"`
 }
+
+func (e Entry) clone() Entry {
+	e.Payload = append(json.RawMessage(nil), e.Payload...)
+
+	return e
+}

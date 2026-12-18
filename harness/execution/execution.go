@@ -15,15 +15,6 @@ const (
 	Interrupted Status = "interrupted"
 )
 
-func (s Status) Terminal() bool {
-	switch s {
-	case Completed, Failed, Cancelled:
-		return true
-	default:
-		return false
-	}
-}
-
 type Request struct {
 	Executor string `json:"executor"`
 	Input    any    `json:"input"`
@@ -39,4 +30,8 @@ type Record struct {
 	Input    json.RawMessage `json:"input"`
 	Status   Status          `json:"status"`
 	Error    string          `json:"error,omitempty"`
+}
+
+func (s Status) Terminal() bool {
+	return s == Completed || s == Failed || s == Cancelled
 }
