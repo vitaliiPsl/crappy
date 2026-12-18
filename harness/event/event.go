@@ -3,6 +3,7 @@ package event
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
 )
@@ -21,6 +22,12 @@ type Event struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+func (e Event) clone() Event {
+	e.Payload = append(json.RawMessage(nil), e.Payload...)
+
+	return e
+}
+
 func FromEntry(value entry.Entry) Event {
 	return Event{
 		EntryID:     value.ID,
@@ -30,4 +37,13 @@ func FromEntry(value entry.Entry) Event {
 		Type:    value.Type,
 		Payload: append(json.RawMessage(nil), value.Payload...),
 	}
+}
+
+func encodePayload(eventType string, payload any) (json.RawMessage, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s event: %w", eventType, err)
+	}
+
+	return encoded, nil
 }

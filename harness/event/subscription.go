@@ -2,7 +2,6 @@ package event
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -10,7 +9,13 @@ import (
 	"github.com/vitaliipsl/crappy/harness/entry"
 )
 
-var ErrSubscriptionLagged = errors.New("subscription lagged")
+const subscriptionBuffer = 64
+
+var (
+	ErrSubscriptionLagged = errors.New("subscription lagged")
+
+	_ Subscription = (*Stream)(nil)
+)
 
 type Subscription interface {
 	Events() <-chan Event
@@ -18,10 +23,6 @@ type Subscription interface {
 	Err() error
 	Close()
 }
-
-const subscriptionBuffer = 64
-
-var _ Subscription = (*Stream)(nil)
 
 type replay struct {
 	afterID uint64
@@ -47,13 +48,13 @@ type Stream struct {
 }
 
 func NewSubscription(ctx context.Context) *Stream {
-	subscriptionContext, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
 	subscription := &Stream{
 		events: make(chan Event),
 		live:   make(chan Event, subscriptionBuffer),
 		start:  make(chan replay, 1),
 		done:   make(chan struct{}),
-		ctx:    subscriptionContext,
+		ctx:    ctx,
 		cancel: cancel,
 	}
 
@@ -87,7 +88,7 @@ func (s *Stream) Publish(event Event) bool {
 	}
 
 	select {
-	case s.live <- cloneEvent(event):
+	case s.live <- event.clone():
 		return true
 	case <-s.ctx.Done():
 		return false
@@ -143,16 +144,18 @@ func (s *Stream) run() {
 		lastEntryID = event.EntryID
 	}
 
+	s.forward(lastEntryID)
+}
+
+func (s *Stream) forward(lastEntryID uint64) {
 	for {
 		select {
 		case event := <-s.live:
-			if event.EntryID != 0 {
-				if event.EntryID <= lastEntryID {
-					continue
-				}
-
-				lastEntryID = event.EntryID
+			if event.EntryID != 0 && event.EntryID <= lastEntryID {
+				continue
 			}
+
+			lastEntryID = max(lastEntryID, event.EntryID)
 
 			if !s.send(event) {
 				return
@@ -176,10 +179,4 @@ func (s *Stream) stop(err error) {
 	if s.terminal.CompareAndSwap(nil, &terminalState{err: err}) {
 		s.cancel()
 	}
-}
-
-func cloneEvent(event Event) Event {
-	event.Payload = append(json.RawMessage(nil), event.Payload...)
-
-	return event
 }

@@ -1,6 +1,19 @@
 package interaction
 
-import "context"
+import (
+	"context"
+	"slices"
+)
+
+const (
+	RequestedEntryType = "interaction.requested"
+	AnsweredEntryType  = "interaction.answered"
+	CancelledEntryType = "interaction.cancelled"
+)
+
+type Prompter interface {
+	Ask(ctx context.Context, executionID string, question Question) (Answer, error)
+}
 
 type Choice struct {
 	ID          string `json:"id"`
@@ -30,6 +43,8 @@ type Response struct {
 	Answer    Answer `json:"answer"`
 }
 
-type Prompter interface {
-	Ask(ctx context.Context, executionID string, question Question) (Answer, error)
+func (q Question) clone() Question {
+	q.Choices = slices.Clone(q.Choices)
+
+	return q
 }

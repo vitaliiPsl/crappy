@@ -1,4 +1,4 @@
-package event
+package event_test
 
 import (
 	"encoding/json"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
 )
 
 func TestFromEntry(t *testing.T) {
@@ -20,25 +21,25 @@ func TestFromEntry(t *testing.T) {
 		Payload:     payload,
 	}
 
-	event := FromEntry(stored)
+	got := event.FromEntry(stored)
 	payload[0] = '['
 
-	want := Event{
+	want := event.Event{
 		EntryID:     7,
 		SessionID:   "session-1",
 		ExecutionID: "execution-1",
 		Type:        "test.entry",
 		Payload:     json.RawMessage(`{"value":1}`),
 	}
-	if !reflect.DeepEqual(event, want) {
-		t.Fatalf("FromEntry() = %#v, want %#v", event, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event.FromEntry() = %#v, want %#v", got, want)
 	}
 }
 
 func TestTransientEventOmitsDurableFields(t *testing.T) {
 	t.Parallel()
 
-	encoded, err := json.Marshal(Event{
+	encoded, err := json.Marshal(event.Event{
 		SessionID: "session-1",
 		Type:      "test.transient",
 		Payload:   json.RawMessage(`{"type":"text","text":{"text":"hi"}}`),

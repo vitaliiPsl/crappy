@@ -1,4 +1,4 @@
-package event
+package event_test
 
 import (
 	"context"
@@ -8,42 +8,33 @@ import (
 	"time"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
 )
 
 func TestBrokerEmitReachesEverySubscriber(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker("session-1", entry.NewMemoryStore())
+	broker := event.NewBroker("session-1", entry.NewMemoryStore())
 
-	first, err := broker.Subscribe(context.Background(), 0)
+	first, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("first Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(first.Close)
 
-	second, err := broker.Subscribe(context.Background(), 0)
+	second, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("second Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(second.Close)
 
-	want := struct {
-		Value int `json:"value"`
-	}{
-		Value: 1,
-	}
-	if err := broker.Emit(
-		context.Background(),
-		"execution-1",
-		"test.event",
-		want,
-	); err != nil {
+	if err := broker.Emit(t.Context(), "execution-1", "test.event", map[string]int{"value": 1}); err != nil {
 		t.Fatalf("Emit() error = %v", err)
 	}
 
-	for _, subscription := range []Subscription{first, second} {
+	for _, subscription := range []event.Subscription{first, second} {
 		got := receiveEvent(t, subscription)
 		if got.SessionID != "session-1" {
 			t.Fatalf("SessionID = %q, want session-1", got.SessionID)
@@ -56,6 +47,8 @@ func TestBrokerEmitReachesEverySubscriber(t *testing.T) {
 		if string(got.Payload) != `{"value":1}` {
 			t.Fatalf("Payload = %s, want encoded value", got.Payload)
 		}
+
+		got.Payload[0] = '['
 	}
 }
 
@@ -63,21 +56,16 @@ func TestBrokerCommitAppendsAndEmits(t *testing.T) {
 	t.Parallel()
 
 	entries := entry.NewMemoryStore()
-	broker := NewBroker("session-1", entries)
+	broker := event.NewBroker("session-1", entries)
 
-	subscription, err := broker.Subscribe(context.Background(), 0)
+	subscription, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 
 	t.Cleanup(subscription.Close)
 
-	if err := broker.Commit(
-		context.Background(),
-		"execution-1",
-		"test.entry",
-		map[string]int{"value": 1},
-	); err != nil {
+	if err := broker.Commit(t.Context(), "execution-1", "test.entry", map[string]int{"value": 1}); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
 
@@ -86,7 +74,7 @@ func TestBrokerCommitAppendsAndEmits(t *testing.T) {
 		t.Fatalf("event = %#v, want durable entry 1", got)
 	}
 
-	stored, err := entries.List(context.Background(), "session-1", 0)
+	stored, err := entries.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -96,12 +84,33 @@ func TestBrokerCommitAppendsAndEmits(t *testing.T) {
 	}
 }
 
+func TestBrokerRejectsUnencodableBatch(t *testing.T) {
+	t.Parallel()
+
+	store := entry.NewMemoryStore()
+
+	broker := event.NewBroker("session", store)
+	defer broker.Close()
+
+	err := broker.Commit(t.Context(), "execution", "test.entry", 1, func() {})
+
+	var unsupported *json.UnsupportedTypeError
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("Commit() = %v, want unsupported type", err)
+	}
+
+	stored, err := store.List(t.Context(), "session", 0)
+	if err != nil || len(stored) != 0 {
+		t.Fatalf("List() = %+v, %v, want empty history", stored, err)
+	}
+}
+
 func TestBrokerSubscribeReplaysEntries(t *testing.T) {
 	t.Parallel()
 
 	entries := entry.NewMemoryStore()
 
-	appended, err := entries.Append(context.Background(), "session-1", entry.Entry{
+	appended, err := entries.Append(t.Context(), "session-1", entry.Entry{
 		Type:    "test.entry",
 		Payload: json.RawMessage(`{"value":1}`),
 	})
@@ -109,9 +118,9 @@ func TestBrokerSubscribeReplaysEntries(t *testing.T) {
 		t.Fatalf("Append() error = %v", err)
 	}
 
-	broker := NewBroker("session-1", entries)
+	broker := event.NewBroker("session-1", entries)
 
-	subscription, err := broker.Subscribe(context.Background(), 0)
+	subscription, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
@@ -124,12 +133,47 @@ func TestBrokerSubscribeReplaysEntries(t *testing.T) {
 	}
 }
 
+func TestBrokerSubscribeDeliversOverlappingCommitsOnce(t *testing.T) {
+	t.Parallel()
+
+	store := &replayStore{Store: entry.NewMemoryStore()}
+
+	broker := event.NewBroker("session", store)
+	defer broker.Close()
+
+	commit := func(values ...any) {
+		t.Helper()
+
+		if err := broker.Commit(t.Context(), "execution", "test.entry", values...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	commit(1)
+
+	store.beforeSnapshot = func() { commit(2) }
+	store.afterSnapshot = func() { commit(3, 4) }
+
+	subscription, err := broker.Subscribe(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	commit(5)
+
+	for id := uint64(2); id <= 5; id++ {
+		if got := receiveEvent(t, subscription); got.EntryID != id {
+			t.Fatalf("entry ID = %d, want %d", got.EntryID, id)
+		}
+	}
+}
+
 func TestBrokerCloseStopsSubscribers(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker("session-1", entry.NewMemoryStore())
+	broker := event.NewBroker("session-1", entry.NewMemoryStore())
 
-	subscription, err := broker.Subscribe(context.Background(), 0)
+	subscription, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
@@ -143,7 +187,7 @@ func TestBrokerCloseStopsSubscribers(t *testing.T) {
 		t.Fatal("timed out waiting for subscription to stop")
 	}
 
-	if err := subscription.Err(); !errors.Is(err, ErrClosed) {
+	if err := subscription.Err(); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("subscription Err() = %v, want ErrClosed", err)
 	}
 }
@@ -152,22 +196,22 @@ func TestBrokerRejectsUseAfterClose(t *testing.T) {
 	t.Parallel()
 
 	entries := entry.NewMemoryStore()
-	broker := NewBroker("session-1", entries)
+	broker := event.NewBroker("session-1", entries)
 	broker.Close()
 
-	if _, err := broker.Subscribe(context.Background(), 0); !errors.Is(err, ErrClosed) {
+	if _, err := broker.Subscribe(t.Context(), 0); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("Subscribe() error = %v, want ErrClosed", err)
 	}
 
-	if err := broker.Emit(context.Background(), "execution-1", "test.event", 1); !errors.Is(err, ErrClosed) {
+	if err := broker.Emit(t.Context(), "execution-1", "test.event", 1); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("Emit() error = %v, want ErrClosed", err)
 	}
 
-	if err := broker.Commit(context.Background(), "execution-1", "test.entry", 1); !errors.Is(err, ErrClosed) {
+	if err := broker.Commit(t.Context(), "execution-1", "test.entry", 1); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("Commit() error = %v, want ErrClosed", err)
 	}
 
-	stored, err := entries.List(context.Background(), "session-1", 0)
+	stored, err := entries.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -175,4 +219,18 @@ func TestBrokerRejectsUseAfterClose(t *testing.T) {
 	if len(stored) != 0 {
 		t.Fatalf("entries = %#v, want none", stored)
 	}
+}
+
+type replayStore struct {
+	entry.Store
+	beforeSnapshot func()
+	afterSnapshot  func()
+}
+
+func (s *replayStore) List(ctx context.Context, sessionID string, afterID uint64) ([]entry.Entry, error) {
+	s.beforeSnapshot()
+	entries, err := s.Store.List(ctx, sessionID, afterID)
+	s.afterSnapshot()
+
+	return entries, err
 }

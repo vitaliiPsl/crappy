@@ -8,19 +8,13 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-
-	"github.com/vitaliipsl/crappy/harness/event"
-)
-
-const (
-	RequestedEntryType = "interaction.requested"
-	AnsweredEntryType  = "interaction.answered"
-	CancelledEntryType = "interaction.cancelled"
 )
 
 var (
 	ErrClosed   = errors.New("interactions are closed")
 	ErrNotFound = errors.New("interaction is not pending")
+
+	_ Broker = (*Exchange)(nil)
 )
 
 type Broker interface {
@@ -30,7 +24,11 @@ type Broker interface {
 	Close()
 }
 
-type pending struct {
+type Committer interface {
+	Commit(ctx context.Context, executionID, entryType string, payloads ...any) error
+}
+
+type pendingRequest struct {
 	request Request
 	answer  chan Answer
 }
@@ -40,14 +38,14 @@ type Exchange struct {
 	stop context.CancelFunc
 
 	sessionID string
-	events    event.Publisher
+	events    Committer
 
 	mu      sync.Mutex
-	pending map[string]*pending
+	pending map[string]*pendingRequest
 	waiting sync.WaitGroup
 }
 
-func NewBroker(ctx context.Context, sessionID string, events event.Publisher) *Exchange {
+func NewBroker(ctx context.Context, sessionID string, events Committer) *Exchange {
 	ctx, stop := context.WithCancel(ctx)
 
 	return &Exchange{
@@ -55,7 +53,7 @@ func NewBroker(ctx context.Context, sessionID string, events event.Publisher) *E
 		stop:      stop,
 		sessionID: sessionID,
 		events:    events,
-		pending:   make(map[string]*pending),
+		pending:   make(map[string]*pendingRequest),
 	}
 }
 
@@ -80,18 +78,14 @@ func (b *Exchange) Pending(ctx context.Context) ([]Request, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if err := ctx.Err(); err != nil {
+	if err := b.checkOpen(ctx); err != nil {
 		return nil, err
-	}
-
-	if b.ctx.Err() != nil {
-		return nil, ErrClosed
 	}
 
 	requests := make([]Request, 0, len(b.pending))
 	for _, current := range b.pending {
 		request := current.request
-		request.Question.Choices = slices.Clone(request.Question.Choices)
+		request.Question = request.Question.clone()
 		requests = append(requests, request)
 	}
 
@@ -106,12 +100,8 @@ func (b *Exchange) Respond(ctx context.Context, requestID string, answer Answer)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if err := ctx.Err(); err != nil {
+	if err := b.checkOpen(ctx); err != nil {
 		return err
-	}
-
-	if b.ctx.Err() != nil {
-		return ErrClosed
 	}
 
 	current, ok := b.pending[requestID]
@@ -142,31 +132,25 @@ func (b *Exchange) Close() {
 	b.waiting.Wait()
 }
 
-func (b *Exchange) register(ctx context.Context, executionID string, question Question) (*pending, error) {
+func (b *Exchange) register(ctx context.Context, executionID string, question Question) (*pendingRequest, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if err := ctx.Err(); err != nil {
+	if err := b.checkOpen(ctx); err != nil {
 		return nil, err
 	}
-
-	if b.ctx.Err() != nil {
-		return nil, ErrClosed
-	}
-
-	question.Choices = slices.Clone(question.Choices)
 
 	request := Request{
 		ID:          uuid.NewString(),
 		SessionID:   b.sessionID,
 		ExecutionID: executionID,
-		Question:    question,
+		Question:    question.clone(),
 	}
 	if err := b.events.Commit(ctx, executionID, RequestedEntryType, request); err != nil {
 		return nil, err
 	}
 
-	current := &pending{
+	current := &pendingRequest{
 		request: request,
 		answer:  make(chan Answer, 1),
 	}
@@ -176,7 +160,7 @@ func (b *Exchange) register(ctx context.Context, executionID string, question Qu
 	return current, nil
 }
 
-func (b *Exchange) cancel(ctx context.Context, current *pending, reason error) (Answer, error) {
+func (b *Exchange) cancel(ctx context.Context, current *pendingRequest, reason error) (Answer, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -189,4 +173,16 @@ func (b *Exchange) cancel(ctx context.Context, current *pending, reason error) (
 	delete(b.pending, current.request.ID)
 
 	return Answer{}, errors.Join(reason, err)
+}
+
+func (b *Exchange) checkOpen(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if b.ctx.Err() != nil {
+		return ErrClosed
+	}
+
+	return nil
 }

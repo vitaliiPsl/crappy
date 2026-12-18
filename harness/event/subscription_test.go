@@ -1,4 +1,4 @@
-package event
+package event_test
 
 import (
 	"context"
@@ -8,27 +8,28 @@ import (
 	"time"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
 )
 
 func TestSubscriptionReplaysEntriesBeforeLiveEvents(t *testing.T) {
 	t.Parallel()
 
-	subscription := NewSubscription(context.Background())
+	subscription := event.NewSubscription(t.Context())
 	t.Cleanup(subscription.Close)
 
 	stored := entry.Entry{ID: 1, SessionID: "session-1"}
 
-	if !subscription.Publish(Event{Type: "test.transient", Payload: json.RawMessage(`"during replay"`)}) {
+	if !subscription.Publish(event.Event{Type: "test.transient", Payload: json.RawMessage(`"during replay"`)}) {
 		t.Fatal("Publish() closed subscription for transient event")
 	}
 
-	if !subscription.Publish(FromEntry(stored)) {
+	if !subscription.Publish(event.FromEntry(stored)) {
 		t.Fatal("Publish() closed subscription for durable event")
 	}
 
 	subscription.Start(0, []entry.Entry{stored})
 
-	if !subscription.Publish(Event{Type: "test.transient", Payload: json.RawMessage(`"live"`)}) {
+	if !subscription.Publish(event.Event{Type: "test.transient", Payload: json.RawMessage(`"live"`)}) {
 		t.Fatal("Publish() closed subscription for live event")
 	}
 
@@ -46,7 +47,7 @@ func TestSubscriptionReplaysEntriesBeforeLiveEvents(t *testing.T) {
 func TestSubscriptionClose(t *testing.T) {
 	t.Parallel()
 
-	subscription := NewSubscription(context.Background())
+	subscription := event.NewSubscription(t.Context())
 
 	subscription.Close()
 	subscription.Close()
@@ -65,39 +66,68 @@ func TestSubscriptionClose(t *testing.T) {
 	}
 }
 
-func TestSubscriptionClosesWhenDurableBufferFills(t *testing.T) {
+func TestSubscriptionOverflow(t *testing.T) {
 	t.Parallel()
 
-	subscription := NewSubscription(context.Background())
+	const capacity = 64
 
-	for id := uint64(1); id <= subscriptionBuffer; id++ {
-		if !subscription.Publish(Event{EntryID: id}) {
+	subscription := event.NewSubscription(t.Context())
+	for id := uint64(1); id <= capacity; id++ {
+		if !subscription.Publish(event.Event{EntryID: id}) {
 			t.Fatalf("Publish(entry %d) closed subscription", id)
 		}
 	}
 
-	if subscription.Publish(Event{EntryID: subscriptionBuffer + 1}) {
+	subscription.Start(0, []entry.Entry{{ID: 1}})
+
+	if !subscription.Publish(event.Event{Type: "test.transient"}) {
+		t.Fatal("transient event closed a slow subscription")
+	}
+
+	if subscription.Publish(event.Event{EntryID: capacity + 1}) {
 		t.Fatal("Publish() kept lagging subscription open")
 	}
 
-	if !errors.Is(subscription.Err(), ErrSubscriptionLagged) {
+	subscription.Close()
+
+	if !errors.Is(subscription.Err(), event.ErrSubscriptionLagged) {
 		t.Fatalf("Err() = %v, want ErrSubscriptionLagged", subscription.Err())
 	}
 }
 
-func receiveEvent(t *testing.T, subscription Subscription) Event {
+func TestSubscriptionCancellationDuringReplay(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	subscription := event.NewSubscription(ctx)
+	subscription.Start(0, []entry.Entry{{ID: 1}, {ID: 2}})
+	receiveEvent(t, subscription)
+	cancel()
+
+	select {
+	case <-subscription.Done():
+	case <-time.After(time.Second):
+		t.Fatal("subscription blocked on replay after cancellation")
+	}
+
+	if subscription.Publish(event.Event{EntryID: 3}) || subscription.Err() != nil {
+		t.Fatalf("expected a closed subscription without error, got %v", subscription.Err())
+	}
+}
+
+func receiveEvent(t *testing.T, subscription event.Subscription) event.Event {
 	t.Helper()
 
 	select {
-	case event, ok := <-subscription.Events():
+	case value, ok := <-subscription.Events():
 		if !ok {
 			t.Fatalf("subscription closed: %v", subscription.Err())
 		}
 
-		return event
+		return value
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for subscription event")
 
-		return Event{}
+		return event.Event{}
 	}
 }
