@@ -132,3 +132,22 @@ func TestJournalReplayPreservesCompletedResumedResponse(t *testing.T) {
 		screen.Close()
 	}
 }
+
+func TestJournalReplayShowsTruncatedResponse(t *testing.T) {
+	t.Parallel()
+
+	screen := New(t.Context(), nil, "session")
+	defer screen.Close()
+
+	screen.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	screen.applyEvent(executionEvent(t, execution.EntryType, "report", execution.Record{Status: execution.Running}))
+	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "report", kit.NewModelMessage(kit.NewTextContent("first half"))))
+	screen.applyEvent(executionEvent(t, agent.FinishEntryType, "report", kit.FinishReasonMaxTokens))
+
+	screen.applyEvent(executionEvent(t, execution.EntryType, "report", execution.Record{Status: execution.Failed, Error: "response truncated"}))
+
+	view := screen.View().Content
+	if !strings.Contains(view, "first half") || !strings.Contains(view, "truncated") {
+		t.Fatalf("missing partial response or reason: %q", view)
+	}
+}

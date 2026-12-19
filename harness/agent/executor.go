@@ -14,15 +14,12 @@ import (
 )
 
 const (
-	ExecutorName = "agent"
-	EventType    = "agent.event"
+	ExecutorName    = "agent"
+	EventType       = "agent.event"
+	FinishEntryType = "agent.finish"
 )
 
-var (
-	errUnrecordedToolResult = errors.New("tool result was not recorded before execution ended; the tool may have changed external state, so verify it before retrying")
-
-	_ execution.Executor = (*Executor)(nil)
-)
+var _ execution.Executor = (*Executor)(nil)
 
 type Executor struct {
 	factory *Factory
@@ -33,8 +30,8 @@ func NewExecutor(factory *Factory) *Executor {
 }
 
 func (e *Executor) Execute(ctx context.Context, params execution.ExecuteParams) error {
-	input, completed, err := recoverExecution(ctx, params)
-	if err != nil || completed {
+	input, finished, err := recoverExecution(ctx, params)
+	if err != nil || finished {
 		return err
 	}
 
@@ -49,25 +46,18 @@ func (e *Executor) Execute(ctx context.Context, params execution.ExecuteParams) 
 
 	var options []adkagent.Option
 	if params.Steer != nil {
-		options = append(options, adkagent.WithOnTurnStart(
-			applySteering(params.Steer, history),
-			),
-		)
+		options = append(options, adkagent.WithOnTurnStart(applySteering(params.Steer, history)))
 	}
 
-	built, err := e.factory.Build(ctx, request, options...)
+	agent, err := e.factory.Build(ctx, request, options...)
 	if err != nil {
 		return fmt.Errorf("build agent: %w", err)
 	}
 
-	stream := built.Stream(ctx, input...)
-	if err := consumeStream(ctx, params.Events, params.ExecutionID, stream); err != nil {
-		repairErr := repairToolResults(context.WithoutCancel(ctx), history)
+	stream := agent.Stream(ctx, input...)
+	response, err := consumeStream(ctx, params.Events, params.ExecutionID, stream)
 
-		return errors.Join(err, repairErr)
-	}
-
-	return nil
+	return finishRun(context.WithoutCancel(ctx), params, history, response, err)
 }
 
 func applySteering(steer execution.SteerFunc, history *History) kit.OnTurnStart {
@@ -88,97 +78,59 @@ func consumeStream(
 	events event.Publisher,
 	executionID string,
 	stream *kit.Stream[kit.AgentEvent, kit.AgentResponse],
-) error {
+) (kit.AgentResponse, error) {
 	for value := range stream.Iter() {
 		if err := events.Emit(ctx, executionID, EventType, value); err != nil {
-			return err
+			return kit.AgentResponse{}, err
 		}
 	}
 
-	_, err := stream.Result()
-
-	return err
+	return stream.Result()
 }
 
-func recoverExecution(ctx context.Context, params execution.ExecuteParams) ([]kit.Message, bool, error) {
-	var input kit.Message
-	if err := json.Unmarshal(params.Input, &input); err != nil {
-		return nil, false, fmt.Errorf("decode agent input: %w", err)
-	}
+func finishRun(
+	ctx context.Context,
+	params execution.ExecuteParams,
+	history *History,
+	response kit.AgentResponse,
+	runErr error,
+) error {
+	reason := response.FinishReason
+	if runErr != nil {
+		repairErr := repairToolResults(ctx, history)
+		runErr = errors.Join(runErr, repairErr)
 
-	latest, found, err := params.Entries.Latest(ctx, params.SessionID, MessageEntryType)
-	if err != nil {
-		return nil, false, fmt.Errorf("read execution history: %w", err)
-	}
-
-	if !found {
-		return []kit.Message{input}, false, nil
-	}
-
-	var message kit.Message
-	if err := json.Unmarshal(latest.Payload, &message); err != nil {
-		return nil, false, fmt.Errorf("decode latest message: %w", err)
-	}
-
-	hasToolCalls := message.Role == kit.RoleModel && len(message.ToolCalls()) > 0
-	if message.Role == kit.RoleTool || hasToolCalls {
-		history := NewHistory(params.SessionID, latest.ExecutionID, params.Entries, params.Events)
-		if err := repairToolResults(ctx, history); err != nil {
-			return nil, false, err
+		switch reason {
+		case "", kit.FinishReasonStop, kit.FinishReasonToolCall:
+			return runErr
 		}
 	}
 
-	if latest.ExecutionID != params.ExecutionID {
-		return []kit.Message{input}, false, nil
+	if reason == "" {
+		reason = kit.FinishReasonUnknown
 	}
 
-	completed := message.Role == kit.RoleModel && !hasToolCalls
+	result := errors.Join(finishError(reason), runErr)
+	if err := params.Events.Commit(ctx, params.ExecutionID, FinishEntryType, reason); err != nil {
+		return errors.Join(result, fmt.Errorf("record agent finish: %w", err))
+	}
 
-	return nil, completed, nil
+	return result
 }
 
-func repairToolResults(ctx context.Context, history *History) error {
-	messages, err := history.Messages(ctx)
-	if err != nil {
-		return fmt.Errorf("read history: %w", err)
-	}
-
-	for _, call := range unresolvedToolCalls(messages) {
-		result := kit.NewToolResult(call, kit.ToolOutput{}, errUnrecordedToolResult)
-		message := kit.NewToolMessage(kit.NewToolResultContent(result))
-
-		if err := history.Append(ctx, message); err != nil {
-			return fmt.Errorf("record result for tool call %s: %w", call.ID, err)
-		}
-	}
-
-	return nil
-}
-
-func unresolvedToolCalls(messages []kit.Message) []kit.ToolCall {
-	results := make(map[string]struct{})
-	index := len(messages) - 1
-
-	for index >= 0 && messages[index].Role == kit.RoleTool {
-		for _, result := range messages[index].ToolResults() {
-			results[result.Call.ID] = struct{}{}
-		}
-
-		index--
-	}
-
-	if index < 0 || messages[index].Role != kit.RoleModel {
+func finishError(reason kit.FinishReason) error {
+	switch reason {
+	case kit.FinishReasonStop:
 		return nil
+	case kit.FinishReasonMaxTokens:
+		return errors.New("response truncated at the model's output token limit")
+	case kit.FinishReasonSafety:
+		return errors.New("response blocked by the model's safety filter")
+	case kit.FinishReasonToolCall:
+		return errors.New("agent stopped with a pending tool call")
+	case "", kit.FinishReasonUnknown:
+		return errors.New("response incomplete because the model's finish reason is unknown")
+	default:
+		return fmt.Errorf("response incomplete because the model returned an unrecognized finish reason %q", reason)
 	}
-
-	calls := messages[index].ToolCalls()
-
-	unresolved := make([]kit.ToolCall, 0, len(calls))
-	for _, call := range calls {
-		if _, ok := results[call.ID]; !ok {
-			unresolved = append(unresolved, call)
-		}
-	}
-
-	return unresolved
 }

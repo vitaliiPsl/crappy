@@ -262,6 +262,9 @@ func (c *Compactor) compactionOutput(response kit.ModelResponse) (Compaction, er
 		return result, errors.New("compaction model response was blocked by a safety filter")
 	case kit.FinishReasonMaxTokens:
 		return result, errors.New("compaction model returned a truncated response")
+	case kit.FinishReasonStop:
+	default:
+		return result, fmt.Errorf("compaction model returned an unknown finish reason %q", response.FinishReason)
 	}
 
 	text := response.Message.TextContent()

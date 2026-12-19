@@ -104,3 +104,35 @@ type staticModelResolver struct {
 func (r staticModelResolver) Resolve(context.Context) (kit.Model, error) {
 	return r.model, nil
 }
+
+func TestClientShowsPartialOutputAndFinishReason(t *testing.T) {
+	t.Parallel()
+
+	model := kittest.NewModel(t, kittest.ModelResult{
+		Events: []kit.ModelEvent{kit.NewModelContentDeltaEvent(kit.NewTextContent("first"))},
+		Response: kit.ModelResponse{
+			Message:      kit.NewModelMessage(kit.NewTextContent("first half")),
+			FinishReason: kit.FinishReasonMaxTokens,
+		},
+	})
+
+	storage, err := jsonl.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName,
+		agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}))))
+	defer func() { _ = h.Shutdown(t.Context()) }()
+
+	var output bytes.Buffer
+
+	local := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	if err := New(local, "", strings.NewReader("write a report\n"), &output).Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := output.String(); !strings.Contains(got, "first half\nerror: response truncated") || strings.Count(got, "first") != 1 {
+		t.Fatalf("output = %q", got)
+	}
+}

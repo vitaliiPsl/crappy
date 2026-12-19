@@ -526,3 +526,21 @@ func TestCompactorPreservesUsageWhenLaterChunkFails(t *testing.T) {
 		t.Fatalf("chunk usage lost: %+v", generated)
 	}
 }
+
+func TestCompactorRejectsUnconfirmedSummary(t *testing.T) {
+	t.Parallel()
+
+	response := compactionResponse("partial", kit.Usage{OutputTokens: 3})
+	response.FinishReason = kit.FinishReasonUnknown
+	model := &compactionModel{results: []modelResult{{response: response}}}
+
+	compactor, err := NewCompactor(Config{}, staticModelResolver{model})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := compactor.Compact(t.Context(), nil, []kit.Message{kit.NewUserMessage(kit.NewTextContent("work"))})
+	if err == nil || result.Objective != "" || result.Usage != response.Usage {
+		t.Fatalf("unexpected summary = %+v, error = %v", result, err)
+	}
+}
