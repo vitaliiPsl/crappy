@@ -1,4 +1,4 @@
-package harness
+package harness_test
 
 import (
 	"context"
@@ -9,8 +9,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
@@ -26,12 +28,12 @@ func TestCreateSessionPersistsInitialValuesAndSharesInstance(t *testing.T) {
 	store := testStore{sessions, entry.NewMemoryStore()}
 	h := newTestHarness(t, store)
 
-	created, err := h.CreateSession(context.Background(), map[string]any{"workdir": "/workspace", "attempt": 1})
+	created, err := h.CreateSession(t.Context(), map[string]any{"workdir": "/workspace", "attempt": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	record, err := store.sessions.Get(context.Background(), created.ID())
+	record, err := store.sessions.Get(t.Context(), created.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestCreateSessionPersistsInitialValuesAndSharesInstance(t *testing.T) {
 	var callers sync.WaitGroup
 	for range clients {
 		callers.Go(func() {
-			opened, err := h.Session(context.Background(), created.ID())
+			opened, err := h.Session(t.Context(), created.ID())
 			results <- opened
 
 			errors <- err
@@ -87,12 +89,12 @@ func TestCreateSessionCreatesDistinctSessions(t *testing.T) {
 
 	h := newTestHarness(t, newTestStore())
 
-	first, err := h.CreateSession(context.Background(), nil)
+	first, err := h.CreateSession(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := h.CreateSession(context.Background(), nil)
+	second, err := h.CreateSession(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,12 +110,12 @@ func TestCreateSessionRejectsInvalidInitialValuesBeforeSaving(t *testing.T) {
 	store := newTestStore()
 	h := newTestHarness(t, store)
 
-	opened, err := h.CreateSession(context.Background(), map[string]any{"invalid": func() {}})
+	opened, err := h.CreateSession(t.Context(), map[string]any{"invalid": func() {}})
 	if opened != nil || err == nil {
 		t.Fatalf("invalid initial values = %v, %v", opened, err)
 	}
 
-	records, err := store.sessions.List(context.Background())
+	records, err := store.sessions.List(t.Context())
 	if err != nil || len(records) != 0 {
 		t.Fatalf("invalid creation persisted a session: %v, %v", records, err)
 	}
@@ -123,11 +125,11 @@ func TestSessionOperationsRequireID(t *testing.T) {
 	t.Parallel()
 
 	h := newTestHarness(t, newTestStore())
-	if _, err := h.Session(context.Background(), ""); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.Session(t.Context(), ""); !errors.Is(err, harness.ErrSessionRequired) {
 		t.Fatalf("empty lookup = %v", err)
 	}
 
-	if err := h.DeleteSession(context.Background(), ""); !errors.Is(err, ErrSessionRequired) {
+	if err := h.DeleteSession(t.Context(), ""); !errors.Is(err, harness.ErrSessionRequired) {
 		t.Fatalf("empty deletion = %v", err)
 	}
 }
@@ -135,7 +137,7 @@ func TestSessionOperationsRequireID(t *testing.T) {
 func TestDeleteSessionStopsWorkBeforeRemovingPersistence(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	storage, err := jsonl.Open(ctx, t.TempDir())
@@ -146,13 +148,13 @@ func TestDeleteSessionStopsWorkBeforeRemovingPersistence(t *testing.T) {
 	started := make(chan struct{})
 	accessed := make(chan error, 1)
 
-	var h *Harness
+	var h *harness.Harness
 
-	h = newTestHarness(t, storage, WithExecutor("work", execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
+	h = newTestHarness(t, storage, harness.WithExecutor("work", execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
 		close(started)
 		<-ctx.Done()
 
-		_, err := h.Session(context.Background(), params.SessionID)
+		_, err := h.Session(t.Context(), params.SessionID)
 		accessed <- err
 
 		return ctx.Err()
@@ -218,7 +220,7 @@ func TestDeleteSessionStopsWorkBeforeRemovingPersistence(t *testing.T) {
 func TestDeleteSessionDoesNotConstructUnopenedRuntime(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	entries := newFailingEntryStore(errors.New("journal unavailable"))
 	entries.readFailing.Store(true)
 
@@ -244,7 +246,7 @@ func TestDeleteSessionDoesNotConstructUnopenedRuntime(t *testing.T) {
 func TestDeleteSessionFailureKeepsClosedRuntimeUntilRetry(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sessions := newObservedSessionStore()
 	sessions.deleteErr = errors.New("delete unavailable")
 	h := newTestHarness(t, testStore{sessions, entry.NewMemoryStore()})
@@ -284,11 +286,11 @@ func TestSessionReturnsNotFoundForMissingID(t *testing.T) {
 	store := newTestStore()
 	h := newTestHarness(t, store)
 
-	if _, err := h.Session(context.Background(), "missing"); !errors.Is(err, state.ErrNotFound) {
+	if _, err := h.Session(t.Context(), "missing"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("Session() error = %v", err)
 	}
 
-	states, err := store.sessions.List(context.Background())
+	states, err := store.sessions.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,18 +306,18 @@ func TestSessionLoadsPersistedState(t *testing.T) {
 	store := newTestStore()
 
 	record := state.Record{ID: "existing", CreatedAt: time.Now().UTC().Add(-time.Hour)}
-	if err := store.sessions.Save(context.Background(), record); err != nil {
+	if err := store.sessions.Save(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 
 	h := newTestHarness(t, store)
 
-	opened, err := h.Session(context.Background(), record.ID)
+	opened, err := h.Session(t.Context(), record.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	persisted, err := store.sessions.Get(context.Background(), record.ID)
+	persisted, err := store.sessions.Get(t.Context(), record.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,14 +331,14 @@ func TestConcurrentSessionLookupInitializesOnce(t *testing.T) {
 	t.Parallel()
 
 	sessions := state.NewMemoryStore()
-	if err := sessions.Save(context.Background(), state.Record{ID: "shared"}); err != nil {
+	if err := sessions.Save(t.Context(), state.Record{ID: "shared"}); err != nil {
 		t.Fatal(err)
 	}
 
 	entries := newFailingEntryStore(nil)
 
 	broker := event.NewBroker("shared", entries)
-	if err := broker.Commit(context.Background(), "unfinished", execution.EntryType, execution.Record{ID: "unfinished", Status: execution.Running}); err != nil {
+	if err := broker.Commit(t.Context(), "unfinished", execution.EntryType, execution.Record{ID: "unfinished", Status: execution.Running}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -350,7 +352,7 @@ func TestConcurrentSessionLookupInitializesOnce(t *testing.T) {
 	var callers sync.WaitGroup
 	for range clients {
 		callers.Go(func() {
-			opened, err := h.Session(context.Background(), "shared")
+			opened, err := h.Session(t.Context(), "shared")
 			results <- opened
 
 			errors <- err
@@ -373,7 +375,7 @@ func TestConcurrentSessionLookupInitializesOnce(t *testing.T) {
 		}
 	}
 
-	stored, err := entries.List(context.Background(), "shared", 0)
+	stored, err := entries.List(t.Context(), "shared", 0)
 	if err != nil || len(stored) != 2 || stored[1].Type != execution.EntryType || stored[1].ExecutionID != "unfinished" {
 		t.Fatalf("reconciled entries = %+v, error = %v", stored, err)
 	}
@@ -387,16 +389,16 @@ func TestLookupContextDoesNotOwnExecution(t *testing.T) {
 	t.Parallel()
 
 	executor := newBlockingExecutor()
-	h := newTestHarness(t, newTestStore(), WithExecutor("work", executor))
+	h := newTestHarness(t, newTestStore(), harness.WithExecutor("work", executor))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 
 	opened, err := h.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	current, err := opened.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,8 +406,8 @@ func TestLookupContextDoesNotOwnExecution(t *testing.T) {
 	waitSignal(t, executor.started)
 	cancel()
 
-	if err := h.ctx.Err(); err != nil {
-		t.Fatalf("lookup cancellation reached harness: %v", err)
+	if attached, err := h.Session(t.Context(), opened.ID()); err != nil || attached != opened {
+		t.Fatalf("session after lookup cancellation = %v, %v", attached, err)
 	}
 
 	close(executor.release)
@@ -420,48 +422,48 @@ func TestShutdownOwnsSessionsAndRejectsFurtherOpens(t *testing.T) {
 	t.Parallel()
 
 	executor := newBlockingExecutor()
-	h := newTestHarness(t, newTestStore(), WithExecutor("work", executor))
+	h := newTestHarness(t, newTestStore(), harness.WithExecutor("work", executor))
 
-	opened, err := h.CreateSession(context.Background(), nil)
+	opened, err := h.CreateSession(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	subscription, err := opened.Subscribe(context.Background(), 0)
+	subscription, err := opened.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	current, err := opened.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	waitSignal(t, executor.started)
 
-	if err := h.Shutdown(context.Background()); err != nil {
+	if err := h.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
 	waitSignal(t, subscription.Done())
 
-	if status, err := current.Wait(context.Background()); err != nil || status != execution.Interrupted {
+	if status, err := current.Wait(t.Context()); err != nil || status != execution.Interrupted {
 		t.Fatalf("execution status = %q, %v", status, err)
 	}
 
-	if _, err := h.CreateSession(context.Background(), nil); !errors.Is(err, ErrClosed) {
+	if _, err := h.CreateSession(t.Context(), nil); !errors.Is(err, harness.ErrClosed) {
 		t.Fatalf("new session after shutdown error = %v", err)
 	}
 
-	if _, err := h.Session(context.Background(), opened.ID()); !errors.Is(err, ErrClosed) {
+	if _, err := h.Session(t.Context(), opened.ID()); !errors.Is(err, harness.ErrClosed) {
 		t.Fatalf("Session after shutdown error = %v", err)
 	}
 
-	if _, err := opened.Execute(context.Background(), execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
+	if _, err := opened.Execute(t.Context(), execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("execution after shutdown error = %v", err)
 	}
 
-	if err := h.Shutdown(context.Background()); err != nil {
+	if err := h.Shutdown(t.Context()); err != nil {
 		t.Fatalf("repeated Shutdown() error = %v", err)
 	}
 }
@@ -469,81 +471,100 @@ func TestShutdownOwnsSessionsAndRejectsFurtherOpens(t *testing.T) {
 func TestShutdownDeadlineDoesNotAbandonCleanup(t *testing.T) {
 	t.Parallel()
 
-	executor := newBlockingExecutor()
-	executor.ignoreCancel = true
-	h := newTestHarness(t, newTestStore(), WithExecutor("work", executor))
+	synctest.Test(t, func(t *testing.T) {
+		executor := newBlockingExecutor()
+		executor.ignoreCancel = true
+		h := newTestHarness(t, newTestStore(), harness.WithExecutor("work", executor))
 
-	opened, err := h.CreateSession(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+		opened, err := h.CreateSession(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	if _, err := opened.Execute(context.Background(), execution.NewRequest("work", nil)); err != nil {
-		t.Fatal(err)
-	}
+		if _, err := opened.Execute(t.Context(), execution.NewRequest("work", nil)); err != nil {
+			t.Fatal(err)
+		}
 
-	waitSignal(t, executor.started)
-	defer close(executor.release)
+		<-executor.started
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
+		release := sync.OnceFunc(func() { close(executor.release) })
+		defer release()
 
-	if err := h.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Shutdown deadline error = %v", err)
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 
-	select {
-	case <-h.done:
-		t.Fatal("shutdown completed while invocation still owned resources")
-	default:
-	}
+		if err := h.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Shutdown deadline error = %v", err)
+		}
+
+		done := make(chan error, 1)
+		go func() { done <- h.Shutdown(t.Context()) }()
+
+		synctest.Wait()
+
+		select {
+		case <-done:
+			t.Fatal("shutdown completed while invocation still owned resources")
+		default:
+		}
+
+		release()
+
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestRunCancellationShutsDownHost(t *testing.T) {
 	t.Parallel()
 
-	h := newTestHarness(t, newTestStore())
-	ctx, cancel := context.WithCancel(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHarness(t, newTestStore())
 
-	result := make(chan error, 1)
-	go func() { result <- h.Run(ctx) }()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
-	waitRunning(t, h)
+		result := make(chan error, 1)
+		go func() { result <- h.Run(ctx) }()
 
-	if err := h.Run(context.Background()); !errors.Is(err, ErrAlreadyRunning) {
-		t.Fatalf("second Run error = %v", err)
-	}
+		synctest.Wait()
 
-	cancel()
+		if err := h.Run(t.Context()); !errors.Is(err, harness.ErrAlreadyRunning) {
+			t.Fatalf("second Run error = %v", err)
+		}
 
-	if err := waitError(t, result); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run cancellation error = %v", err)
-	}
+		cancel()
 
-	waitSignal(t, h.done)
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run cancellation error = %v", err)
+		}
 
-	if err := h.Run(context.Background()); !errors.Is(err, ErrClosed) {
-		t.Fatalf("Run after shutdown error = %v", err)
-	}
+		if err := h.Run(t.Context()); !errors.Is(err, harness.ErrClosed) {
+			t.Fatalf("Run after shutdown error = %v", err)
+		}
+	})
 }
 
 func TestShutdownReleasesRun(t *testing.T) {
 	t.Parallel()
 
-	h := newTestHarness(t, newTestStore())
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHarness(t, newTestStore())
 
-	result := make(chan error, 1)
-	go func() { result <- h.Run(context.Background()) }()
+		result := make(chan error, 1)
+		go func() { result <- h.Run(t.Context()) }()
 
-	waitRunning(t, h)
+		synctest.Wait()
 
-	if err := h.Shutdown(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+		if err := h.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 
-	if err := waitError(t, result); err != nil {
-		t.Fatalf("Run during explicit shutdown error = %v", err)
-	}
+		if err := <-result; err != nil {
+			t.Fatalf("Run during explicit shutdown error = %v", err)
+		}
+	})
 }
 
 func TestSessionsRemainPersistentAcrossHosts(t *testing.T) {
@@ -551,21 +572,21 @@ func TestSessionsRemainPersistentAcrossHosts(t *testing.T) {
 
 	path := t.TempDir()
 
-	store, err := jsonl.Open(context.Background(), path)
+	store, err := jsonl.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	first := newTestHarness(t, store, WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error {
+	first := newTestHarness(t, store, harness.WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error {
 		return errors.New("saved failure")
 	})))
 
-	opened, err := first.CreateSession(context.Background(), nil)
+	opened, err := first.CreateSession(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	current, err := opened.Execute(context.Background(), execution.NewRequest("work", nil))
+	current, err := opened.Execute(t.Context(), execution.NewRequest("work", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,18 +596,18 @@ func TestSessionsRemainPersistentAcrossHosts(t *testing.T) {
 		t.Fatalf("original execution = %+v", original)
 	}
 
-	if err := first.Shutdown(context.Background()); err != nil {
+	if err := first.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	reopenedStore, err := jsonl.Open(context.Background(), path)
+	reopenedStore, err := jsonl.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	second := newTestHarness(t, reopenedStore)
 
-	reopened, err := second.Session(context.Background(), opened.ID())
+	reopened, err := second.Session(t.Context(), opened.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,12 +616,12 @@ func TestSessionsRemainPersistentAcrossHosts(t *testing.T) {
 		t.Fatal("new host reused a closed session instance")
 	}
 
-	attached, err := reopened.Execution(context.Background(), current.ID())
+	attached, err := reopened.Execution(t.Context(), current.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	restored, err := attached.Wait(context.Background())
+	restored, err := attached.Wait(t.Context())
 	if err != nil || restored != original.Status {
 		t.Fatalf("restored execution = %+v, %v", restored, err)
 	}
@@ -609,14 +630,14 @@ func TestSessionsRemainPersistentAcrossHosts(t *testing.T) {
 		t.Fatalf("restored finish = %+v; want %+v", finished, original)
 	}
 
-	sessions, err := store.SessionStore().Get(context.Background(), opened.ID())
+	sessions, err := store.SessionStore().Get(t.Context(), opened.ID())
 	if err != nil || sessions.ID != opened.ID() {
 		t.Fatalf("restored sessions = %+v, error = %v", sessions, err)
 	}
 }
 
 func TestSessionStatePersistsAndReachesExecutors(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	root := t.TempDir()
@@ -626,7 +647,7 @@ func TestSessionStatePersistsAndReachesExecutors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := New(storage, WithExecutor("inspect", execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
+	h := newTestHarness(t, storage, harness.WithExecutor("inspect", execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
 		var workdir string
 		if _, err := params.State.Get(ctx, "workdir", &workdir); err != nil {
 			return err
@@ -638,7 +659,6 @@ func TestSessionStatePersistsAndReachesExecutors(t *testing.T) {
 
 		return params.State.Set(ctx, "executor.session", params.SessionID)
 	})))
-	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
 	workdirs := []string{"/first", "/second"}
 
@@ -673,8 +693,7 @@ func TestSessionStatePersistsAndReachesExecutors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopenedHarness := New(reopenedStorage)
-	t.Cleanup(func() { _ = reopenedHarness.Shutdown(context.Background()) })
+	reopenedHarness := newTestHarness(t, reopenedStorage)
 
 	for index, id := range ids {
 		opened, err := reopenedHarness.Session(ctx, id)
@@ -698,7 +717,7 @@ func TestSessionStatePersistsAndReachesExecutors(t *testing.T) {
 func TestSessionInitializesBeforeReturning(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	store := newTestStore()
@@ -707,13 +726,11 @@ func TestSessionInitializesBeforeReturning(t *testing.T) {
 	}
 
 	broker := event.NewBroker("persisted", store.entries)
-	if err := broker.Commit(context.Background(), "unfinished", execution.EntryType, execution.Record{ID: "unfinished", Status: execution.Running}); err != nil {
+	if err := broker.Commit(t.Context(), "unfinished", execution.EntryType, execution.Record{ID: "unfinished", Status: execution.Running}); err != nil {
 		t.Fatal(err)
 	}
 
-	h := New(store, WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error { return nil })))
-
-	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+	h := newTestHarness(t, store, harness.WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error { return nil })))
 
 	opened, err := h.Session(ctx, "persisted")
 	if err != nil {
@@ -763,12 +780,12 @@ func TestSessionInitializesBeforeReturning(t *testing.T) {
 func TestSessionAttachmentPreservesActiveExecution(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	executor := newBlockingExecutor()
 	finish := sync.OnceFunc(func() { close(executor.release) })
-	h := newTestHarness(t, newTestStore(), WithExecutor("work", executor))
+	h := newTestHarness(t, newTestStore(), harness.WithExecutor("work", executor))
 	t.Cleanup(finish)
 
 	opened, err := h.CreateSession(ctx, nil)
@@ -806,7 +823,7 @@ func TestSessionAttachmentPreservesActiveExecution(t *testing.T) {
 func TestSessionOpeningRetriesFailedInitialization(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	failure := errors.New("storage unavailable")
 	entries := newFailingEntryStore(failure)
 	entries.failing.Store(true)
@@ -854,7 +871,7 @@ func TestSessionOpeningRetriesFailedInitialization(t *testing.T) {
 func TestSessionAttachmentDoesNotRetryFailedSettlement(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	failure := errors.New("storage unavailable")
@@ -862,12 +879,11 @@ func TestSessionAttachmentDoesNotRetryFailedSettlement(t *testing.T) {
 
 	var calls atomic.Int32
 
-	h := New(testStore{state.NewMemoryStore(), entries}, WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error {
+	h := newTestHarness(t, testStore{state.NewMemoryStore(), entries}, harness.WithExecutor("work", execution.Func(func(context.Context, execution.ExecuteParams) error {
 		calls.Add(1)
 
 		return errors.New("work failed")
 	})))
-	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
 	opened, err := h.CreateSession(ctx, nil)
 	if err != nil {
@@ -910,7 +926,7 @@ func TestSessionAttachmentDoesNotRetryFailedSettlement(t *testing.T) {
 func TestSessionAttachmentDoesNotReloadExecutionState(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	entries := newFailingEntryStore(errors.New("journal unavailable"))
 
 	sessions := state.NewMemoryStore()
@@ -946,19 +962,19 @@ func TestSessionAttachmentReturnsExistingClosedSession(t *testing.T) {
 
 	h := newTestHarness(t, newTestStore())
 
-	opened, err := h.CreateSession(context.Background(), nil)
+	opened, err := h.CreateSession(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	opened.Close()
 
-	attached, err := h.Session(context.Background(), opened.ID())
+	attached, err := h.Session(t.Context(), opened.ID())
 	if attached != opened || err != nil {
 		t.Fatalf("closed session attachment = %v, error = %v", attached, err)
 	}
 
-	if _, err := attached.Execute(context.Background(), execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
+	if _, err := attached.Execute(t.Context(), execution.NewRequest("work", nil)); !errors.Is(err, session.ErrClosed) {
 		t.Fatalf("closed session admission = %v", err)
 	}
 }
@@ -966,7 +982,7 @@ func TestSessionAttachmentReturnsExistingClosedSession(t *testing.T) {
 func TestSessionOpeningReturnsInitializationReadFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	failure := errors.New("journal unavailable")
 	entries := newFailingEntryStore(failure)
 	entries.readFailing.Store(true)
@@ -994,7 +1010,7 @@ func TestSessionOpeningReturnsInitializationReadFailure(t *testing.T) {
 func TestShutdownCancelsSessionInitialization(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	entries := newBlockingInitializationStore("blocked")
@@ -1009,7 +1025,7 @@ func TestShutdownCancelsSessionInitialization(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		_, err := h.Session(context.Background(), "blocked")
+		_, err := h.Session(t.Context(), "blocked")
 		result <- err
 	}()
 
@@ -1019,7 +1035,7 @@ func TestShutdownCancelsSessionInitialization(t *testing.T) {
 		t.Fatalf("shutdown while reconciling = %v", err)
 	}
 
-	if err := waitError(t, result); !errors.Is(err, ErrClosed) {
+	if err := waitError(t, result); !errors.Is(err, harness.ErrClosed) {
 		t.Fatalf("attachment after shutdown = %v", err)
 	}
 }
@@ -1027,7 +1043,7 @@ func TestShutdownCancelsSessionInitialization(t *testing.T) {
 func TestSessionOpeningWaitsForInitialization(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	entries := newBlockingInitializationStore("persisted")
@@ -1081,7 +1097,7 @@ func TestSessionOpeningWaitsForInitialization(t *testing.T) {
 func TestSessionConstructionSurvivesCallerCancellation(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	entries := newBlockingInitializationStore("persisted")
@@ -1125,7 +1141,7 @@ func TestSessionConstructionSurvivesCallerCancellation(t *testing.T) {
 func TestWaitingClientCancellationPreservesSessionConstruction(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	entries := newBlockingInitializationStore("persisted")
@@ -1175,10 +1191,10 @@ func TestWaitingClientCancellationPreservesSessionConstruction(t *testing.T) {
 	}
 }
 
-func newTestHarness(t *testing.T, store Store, options ...Option) *Harness {
+func newTestHarness(t *testing.T, store harness.Store, options ...harness.Option) *harness.Harness {
 	t.Helper()
 
-	h := New(store, options...)
+	h := harness.New(store, options...)
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1298,32 +1314,6 @@ func waitError(t *testing.T, result <-chan error) error {
 	}
 }
 
-func waitRunning(t *testing.T, h *Harness) {
-	t.Helper()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		h.mu.Lock()
-		running := h.running
-		h.mu.Unlock()
-
-		if running {
-			return
-		}
-
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatal("Run did not start")
-		}
-	}
-}
-
 type failingEntryStore struct {
 	entry.Store
 	failure     error
@@ -1399,7 +1389,7 @@ func (s *blockingInitializationStore) List(ctx context.Context, sessionID string
 func waitFinished(t *testing.T, opened *session.Session, id string) execution.Record {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	current, err := opened.Execution(ctx, id)

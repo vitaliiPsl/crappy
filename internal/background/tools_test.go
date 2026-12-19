@@ -44,7 +44,7 @@ func TestGetToolCapsTextStructuredOutputAndErrors(t *testing.T) {
 		return path, nil
 	})
 
-	get, err := capOutput(agent.BuildContext{Request: agent.BuildRequest{SessionID: "session"}}, findTool(t, NewTools(manager, "session"), "job_get"))
+	get, err := capOutput(agent.BuildContext{BuildRequest: agent.BuildRequest{SessionID: "session"}}, findTool(t, NewTools(manager, "session"), "job_get"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,6 @@ import (
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/settings"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
-	"github.com/vitaliipsl/crappy/internal/tools"
 	"github.com/vitaliipsl/crappy/internal/tools/local"
 )
 
@@ -81,11 +80,7 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	mcpManager := mcp.NewManager(settings.MCP, oauth.NewAuthorizer(oauth.NewStore(settings.MCP.CredentialsPath)))
 
 	agents := agent.New(configuration.AgentConfig(), resolver,
-		agent.WithToolSetFactory(discoverMCPTools),
-		agent.WithToolMiddleware(
-			tools.OutputCap(settings.Tools, storage.PutBlob),
-			toolTimeout(settings.Tools),
-		),
+		agent.WithToolSetFactory(newToolSetFactory(settings.Tools, storage)),
 		agent.WithContributors(
 			instructions.NewContributor(),
 			local.NewContributor(jobsManager),

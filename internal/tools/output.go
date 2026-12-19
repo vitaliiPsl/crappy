@@ -25,7 +25,7 @@ func OutputCap(config Config, putBlob func(context.Context, string, []byte) (str
 		capper := outputCap{
 			limit:     config.MaxOutputBytes,
 			putBlob:   putBlob,
-			sessionID: build.Request.SessionID,
+			sessionID: build.SessionID,
 		}
 
 		return tool.Wrap(underlying, nil, func(run *kit.RunContext, call kit.ToolCall, next tool.Next) (kit.ToolOutput, error) {

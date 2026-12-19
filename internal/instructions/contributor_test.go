@@ -104,7 +104,7 @@ func TestContributorRefreshesFilesAndWorkdirBetweenExecutions(t *testing.T) {
 	other := t.TempDir()
 	writeInstruction(t, other, "CLAUDE.md", "other directory")
 
-	if err := build.Request.State.Set(ctx, workdir.StateKey, other); err != nil {
+	if err := build.State.Set(ctx, workdir.StateKey, other); err != nil {
 		t.Fatal(err)
 	}
 
@@ -216,7 +216,7 @@ func buildContext(t *testing.T, directory string) agent.BuildContext {
 		t.Fatal(err)
 	}
 
-	return agent.BuildContext{Request: agent.BuildRequest{State: sessionState}}
+	return agent.BuildContext{BuildRequest: agent.BuildRequest{State: sessionState}}
 }
 
 func writeInstruction(t *testing.T, directory, name, content string) {

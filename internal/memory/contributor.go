@@ -31,7 +31,7 @@ func NewContributor(memory *corememory.Memory) *Contributor {
 }
 
 func (c *Contributor) Contribute(ctx context.Context, build agent.BuildContext) (agent.Contribution, error) {
-	directory, err := workdir.Resolve(ctx, build.Request.State)
+	directory, err := workdir.Resolve(ctx, build.State)
 	if err != nil {
 		return agent.Contribution{}, err
 	}
@@ -51,7 +51,7 @@ func (c *Contributor) Contribute(ctx context.Context, build agent.BuildContext) 
 		return agent.Contribution{}, fmt.Errorf("encode memory catalog: %w", err)
 	}
 
-	source := fmt.Sprintf("session:%s/execution:%s", build.Request.SessionID, build.Request.ExecutionID)
+	source := fmt.Sprintf("session:%s/execution:%s", build.SessionID, build.ExecutionID)
 
 	return agent.Contribution{
 		Source:       "Memory",

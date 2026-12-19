@@ -145,7 +145,7 @@ func contributeForSession(t *testing.T, contributor *Contributor, sessionState s
 	t.Helper()
 
 	contribution, err := contributor.Contribute(context.Background(), agent.BuildContext{
-		Request: agent.BuildRequest{State: sessionState},
+		BuildRequest: agent.BuildRequest{State: sessionState},
 	})
 	if err != nil {
 		t.Fatal(err)

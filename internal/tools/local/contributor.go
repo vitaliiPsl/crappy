@@ -33,7 +33,7 @@ func NewContributor(jobs *background.Manager) *Contributor {
 }
 
 func (c *Contributor) Contribute(ctx context.Context, build agent.BuildContext) (agent.Contribution, error) {
-	directory, err := workdir.Resolve(ctx, build.Request.State)
+	directory, err := workdir.Resolve(ctx, build.State)
 	if err != nil {
 		return agent.Contribution{}, err
 	}
@@ -42,7 +42,7 @@ func (c *Contributor) Contribute(ctx context.Context, build agent.BuildContext) 
 	timezone := time.Now().Format("MST (UTC-07:00)")
 	instructions := fmt.Sprintf(instructionsTemplate, directory, runtime.GOOS, shell, timezone)
 
-	shellTool, err := background.NewTool(c.jobs, build.Request.SessionID, bash.New(directory, shell))
+	shellTool, err := background.NewTool(c.jobs, build.SessionID, bash.New(directory, shell))
 	if err != nil {
 		return agent.Contribution{}, err
 	}

@@ -23,12 +23,27 @@ type ModelResolver interface {
 	Resolve(context.Context) (kit.Model, error)
 }
 
+type ToolSetFactory func(BuildContext) (kit.ToolSet, error)
+
+type Option func(*Factory)
+
+func WithToolSetFactory(newToolSet ToolSetFactory) Option {
+	return func(factory *Factory) {
+		factory.newToolSet = newToolSet
+	}
+}
+
+func WithContributors(contributors ...Contributor) Option {
+	return func(factory *Factory) {
+		factory.contributors = append(factory.contributors, contributors...)
+	}
+}
+
 type Factory struct {
-	config         kit.AgentConfig
-	models         ModelResolver
-	toolMiddleware []ToolMiddleware
-	contributors   []Contributor
-	toolSetFactory func(kit.ToolSet) (kit.ToolSet, error)
+	config       kit.AgentConfig
+	models       ModelResolver
+	newToolSet   ToolSetFactory
+	contributors []Contributor
 }
 
 func New(config kit.AgentConfig, models ModelResolver, options ...Option) *Factory {
@@ -51,20 +66,19 @@ func (f *Factory) Build(ctx context.Context, request BuildRequest, extraOptions 
 	}
 
 	build := BuildContext{
-		Request: request,
-		Model:   model,
+		BuildRequest: request,
+		Model:        model,
 	}
-	options := agentOptions(f.config)
 
-	var registered kit.ToolSet = NewToolSet(build, f.toolMiddleware...)
-	if f.toolSetFactory != nil {
-		registered, err = f.toolSetFactory(registered)
+	options := []adkagent.Option{adkagent.WithConfig(f.config)}
+	if f.newToolSet != nil {
+		tools, err := f.newToolSet(build)
 		if err != nil {
 			return nil, fmt.Errorf("create tool set: %w", err)
 		}
-	}
 
-	options = append(options, adkagent.WithToolSet(registered))
+		options = append(options, adkagent.WithToolSet(tools))
+	}
 
 	for i, contributor := range f.contributors {
 		contribution, err := contributor.Contribute(ctx, build)
@@ -87,26 +101,4 @@ func (f *Factory) Build(ctx context.Context, request BuildRequest, extraOptions 
 	}
 
 	return built, nil
-}
-
-func agentOptions(config kit.AgentConfig) []adkagent.Option {
-	options := []adkagent.Option{adkagent.WithInstructions(config.Instructions)}
-
-	if config.Temperature != nil {
-		options = append(options, adkagent.WithTemperature(*config.Temperature))
-	}
-
-	if config.MaxOutputTokens != nil {
-		options = append(options, adkagent.WithMaxOutputTokens(*config.MaxOutputTokens))
-	}
-
-	if config.Thinking != nil {
-		options = append(options, adkagent.WithThinking(*config.Thinking))
-	}
-
-	if config.OutputSchema != nil {
-		options = append(options, adkagent.WithOutputSchema(*config.OutputSchema))
-	}
-
-	return options
 }

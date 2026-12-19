@@ -1,4 +1,4 @@
-package agent
+package agent_test
 
 import (
 	"context"
@@ -7,13 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/vitaliipsl/crappy/harness/entry"
-	"github.com/vitaliipsl/crappy/harness/event"
-	"github.com/vitaliipsl/crappy/harness/interaction"
-
 	adkagent "github.com/vitaliiPsl/crappy-adk/agent"
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
+
+	"github.com/vitaliipsl/crappy/harness/agent"
+	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 )
 
 func TestFactoryBuild(t *testing.T) {
@@ -29,7 +30,7 @@ func TestFactoryBuild(t *testing.T) {
 	temperature := float32(0.3)
 	maxOutputTokens := int32(1024)
 	thinking := kit.ThinkingLevelHigh
-	factory := New(
+	factory := agent.New(
 		kit.AgentConfig{
 			Instructions:    "Be concise.",
 			Temperature:     &temperature,
@@ -37,15 +38,15 @@ func TestFactoryBuild(t *testing.T) {
 			Thinking:        &thinking,
 		},
 		staticModelResolver{model},
-		WithContributors(contribute(Contribution{Tools: []kit.Tool{baseTool}})),
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{baseTool}})),
 	)
 
-	built, err := factory.Build(context.Background(), testBuildRequest())
+	built, err := factory.Build(t.Context(), testBuildRequest())
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}
 
-	_, err = built.Run(context.Background(), kit.NewUserMessage(kit.NewTextContent("Hi")))
+	_, err = built.Run(t.Context(), kit.NewUserMessage(kit.NewTextContent("Hi")))
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -76,11 +77,11 @@ func TestFactoryReturnsNilAgentWhenConstructionFails(t *testing.T) {
 	t.Parallel()
 
 	tool := kittest.NewTool(t, "duplicate", "Duplicate capability")
-	factory := New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
-		WithContributors(contribute(Contribution{Tools: []kit.Tool{tool, tool}})),
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{tool, tool}})),
 	)
 
-	built, err := factory.Build(context.Background(), testBuildRequest())
+	built, err := factory.Build(t.Context(), testBuildRequest())
 	if err == nil || built != nil {
 		t.Fatalf("failed construction returned agent = %v, error = %v", built, err)
 	}
@@ -90,14 +91,14 @@ func TestFactoryBuildsFreshAgents(t *testing.T) {
 	t.Parallel()
 
 	model := kittest.NewModel(t)
-	factory := New(kit.AgentConfig{}, staticModelResolver{model})
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model})
 
-	first, err := factory.Build(context.Background(), testBuildRequest())
+	first, err := factory.Build(t.Context(), testBuildRequest())
 	if err != nil {
 		t.Fatalf("first Build() error = %v", err)
 	}
 
-	second, err := factory.Build(context.Background(), testBuildRequest())
+	second, err := factory.Build(t.Context(), testBuildRequest())
 	if err != nil {
 		t.Fatalf("second Build() error = %v", err)
 	}
@@ -110,7 +111,7 @@ func TestFactoryBuildsFreshAgents(t *testing.T) {
 func TestFactoryBuildsAgentThatInspectsWithoutRunning(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	model := kittest.NewModel(t)
 	base := kittest.NewTool(t, "base", "Base capability")
 	contributed := kittest.NewTool(t, "contributed", "Contributed capability")
@@ -135,27 +136,27 @@ func TestFactoryBuildsAgentThatInspectsWithoutRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	contributions, wraps := 0, 0
-	factory := New(kit.AgentConfig{Instructions: "base instructions"}, staticModelResolver{model},
-		WithToolMiddleware(func(received BuildContext, tool kit.Tool) (kit.Tool, error) {
-			if received.Request.Interactions != interactions {
-				t.Fatal("middleware received a different interaction capability")
+	contributions, toolSets := 0, 0
+	factory := agent.New(kit.AgentConfig{Instructions: "base instructions"}, staticModelResolver{model},
+		agent.WithToolSetFactory(func(received agent.BuildContext) (kit.ToolSet, error) {
+			if !reflect.DeepEqual(received.BuildRequest, build) || received.Model != model {
+				t.Fatalf("tool set received %+v, want the supplied request and model", received)
 			}
 
-			wraps++
+			toolSets++
 
-			return tool, nil
+			return agent.NewToolSet(received), nil
 		}),
-		WithContributors(
-			contribute(Contribution{Tools: []kit.Tool{base}}),
-			ContributorFunc(func(_ context.Context, received BuildContext) (Contribution, error) {
+		agent.WithContributors(
+			contribute(agent.Contribution{Tools: []kit.Tool{base}}),
+			agent.ContributorFunc(func(_ context.Context, received agent.BuildContext) (agent.Contribution, error) {
 				contributions++
 
-				if !reflect.DeepEqual(received.Request, build) || received.Model != model {
+				if !reflect.DeepEqual(received.BuildRequest, build) || received.Model != model {
 					t.Fatalf("contributor received %+v, want the supplied request and model", received)
 				}
 
-				return Contribution{
+				return agent.Contribution{
 					Source:       "workspace",
 					Instructions: []string{"workspace guidance"},
 					Tools:        []kit.Tool{contributed},
@@ -185,8 +186,8 @@ func TestFactoryBuildsAgentThatInspectsWithoutRunning(t *testing.T) {
 		t.Fatalf("inspection changed the session log: %+v, %v", after, err)
 	}
 
-	if contributions != 1 || wraps != 2 {
-		t.Fatalf("contributions=%d, wraps=%d, want 1/2", contributions, wraps)
+	if contributions != 1 || toolSets != 1 {
+		t.Fatalf("contributions=%d, tool sets=%d, want 1/1", contributions, toolSets)
 	}
 
 	model.AssertNeverCalled(t)
@@ -198,11 +199,11 @@ func TestFactoryPutsConfiguredInstructionsBeforeContributionsInOrder(t *testing.
 	t.Parallel()
 
 	model := kittest.NewModel(t)
-	factory := New(kit.AgentConfig{Instructions: "persona"}, staticModelResolver{model},
-		WithContributors(
-			contribute(Contribution{Source: "policy", Instructions: []string{"base"}}),
-			contribute(Contribution{Source: "first contributor", Instructions: []string{" first ", ""}}),
-			contribute(Contribution{Source: "last contributor", Instructions: []string{"second"}}),
+	factory := agent.New(kit.AgentConfig{Instructions: "persona"}, staticModelResolver{model},
+		agent.WithContributors(
+			contribute(agent.Contribution{Source: "policy", Instructions: []string{"base"}}),
+			contribute(agent.Contribution{Source: "first contributor", Instructions: []string{" first ", ""}}),
+			contribute(agent.Contribution{Source: "last contributor", Instructions: []string{"second"}}),
 		),
 	)
 
@@ -239,42 +240,42 @@ func TestFactoryBuildAppliesContributions(t *testing.T) {
 
 	type contextKey struct{}
 
-	ctx := context.WithValue(context.Background(), contextKey{}, "value")
-	contributor := ContributorFunc(func(
+	ctx := context.WithValue(t.Context(), contextKey{}, "value")
+	contributor := agent.ContributorFunc(func(
 		ctx context.Context,
-		build BuildContext,
-	) (Contribution, error) {
+		build agent.BuildContext,
+	) (agent.Contribution, error) {
 		if got, want := ctx.Value(contextKey{}), "value"; got != want {
 			t.Fatalf("context value = %v, want %v", got, want)
 		}
 
-		if build.Request.History != buildRequest.History {
-			t.Fatal("BuildContext does not contain the supplied history")
+		if build.History != buildRequest.History {
+			t.Fatal("BuildContext.History differs from the supplied history")
 		}
 
-		if got, want := build.Request.SessionID, "session-1"; got != want {
-			t.Fatalf("BuildContext.Request.SessionID = %q, want %q", got, want)
+		if got, want := build.SessionID, "session-1"; got != want {
+			t.Fatalf("BuildContext.SessionID = %q, want %q", got, want)
 		}
 
-		if got, want := build.Request.ExecutionID, "execution-1"; got != want {
-			t.Fatalf("BuildContext.Request.ExecutionID = %q, want %q", got, want)
+		if got, want := build.ExecutionID, "execution-1"; got != want {
+			t.Fatalf("BuildContext.ExecutionID = %q, want %q", got, want)
 		}
 
 		if build.Model != model {
 			t.Fatal("BuildContext.Model does not contain the factory model")
 		}
 
-		return Contribution{
+		return agent.Contribution{
 			Source:       "contributor",
 			Instructions: []string{"Use tools when useful."},
 			Tools:        []kit.Tool{contributedTool},
 			Options:      []adkagent.Option{adkagent.WithTemperature(0.5)},
 		}, nil
 	})
-	factory := New(
+	factory := agent.New(
 		kit.AgentConfig{},
 		staticModelResolver{model},
-		WithContributors(contributor),
+		agent.WithContributors(contributor),
 	)
 
 	built, err := factory.Build(ctx, buildRequest)
@@ -282,7 +283,7 @@ func TestFactoryBuildAppliesContributions(t *testing.T) {
 		t.Fatalf("Build() error = %v", err)
 	}
 
-	_, err = built.Run(context.Background(), kit.NewUserMessage(kit.NewTextContent("Hi")))
+	_, err = built.Run(t.Context(), kit.NewUserMessage(kit.NewTextContent("Hi")))
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -300,13 +301,13 @@ func TestFactoryBuildAppliesContributions(t *testing.T) {
 		t.Fatalf("Temperature = %v, want 0.5", request.Config.Temperature)
 	}
 
-	recorded, err := store.List(context.Background(), buildRequest.SessionID, 0)
+	recorded, err := store.List(t.Context(), buildRequest.SessionID, 0)
 	if err != nil || len(recorded) != 2 {
 		t.Fatalf("recorded entries = %+v, error = %v, want input and response", recorded, err)
 	}
 
 	for _, value := range recorded {
-		if value.Type != MessageEntryType || value.ExecutionID != buildRequest.ExecutionID {
+		if value.Type != agent.MessageEntryType || value.ExecutionID != buildRequest.ExecutionID {
 			t.Fatalf("agent did not append to the session history: %+v", value)
 		}
 	}
@@ -316,50 +317,54 @@ func TestFactoryBuildReturnsContributorError(t *testing.T) {
 	t.Parallel()
 
 	wantErr := errors.New("contribution failed")
-	factory := New(
+	factory := agent.New(
 		kit.AgentConfig{},
 		staticModelResolver{kittest.NewModel(t)},
-		WithContributors(
-			ContributorFunc(func(context.Context, BuildContext) (Contribution, error) {
-				return Contribution{}, wantErr
+		agent.WithContributors(
+			agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
+				return agent.Contribution{}, wantErr
 			}),
 		),
 	)
 
-	if _, err := factory.Build(context.Background(), testBuildRequest()); !errors.Is(err, wantErr) {
+	if _, err := factory.Build(t.Context(), testBuildRequest()); !errors.Is(err, wantErr) {
 		t.Fatalf("Build() error = %v, want %v", err, wantErr)
 	}
 }
 
-func TestFactoryAppliesToolMiddleware(t *testing.T) {
+func TestFactoryRegistersToolsInOrder(t *testing.T) {
 	t.Parallel()
 
-	base := kittest.NewTool(t, "base", "Base capability")
-	contributed := kittest.NewTool(t, "contributed", "Contributed capability")
+	base := kittest.NewTool(t, "base", "")
+	plugin := kittest.NewTool(t, "plugin", "")
+	contributed := kittest.NewTool(t, "contributed", "")
+	extra := kittest.NewTool(t, "extra", "")
 
-	var wrapped []string
+	var registered []kit.Tool
 
-	factory := New(
-		kit.AgentConfig{},
-		staticModelResolver{kittest.NewModel(t)},
-		WithContributors(
-			contribute(Contribution{Tools: []kit.Tool{base}}),
-			contribute(Contribution{Tools: []kit.Tool{contributed}}),
+	prepare := func(_ agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
+		registered = append(registered, tool)
+
+		return tool, nil
+	}
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
+		agent.WithToolSetFactory(toolSetWith(prepare)),
+		agent.WithContributors(
+			contribute(agent.Contribution{
+				Tools:   []kit.Tool{base},
+				Options: []adkagent.Option{adkagent.WithTools(plugin)},
+			}),
+			contribute(agent.Contribution{Tools: []kit.Tool{contributed}}),
 		),
-		WithToolMiddleware(func(_ BuildContext, tool kit.Tool) (kit.Tool, error) {
-			wrapped = append(wrapped, tool.Definition().Name)
-
-			return tool, nil
-		}),
 	)
 
-	if _, err := factory.Build(context.Background(), testBuildRequest()); err != nil {
-		t.Fatalf("Build() error = %v", err)
+	if _, err := factory.Build(t.Context(), testBuildRequest(), adkagent.WithTools(extra)); err != nil {
+		t.Fatal(err)
 	}
 
-	want := []string{"base", "contributed"}
-	if !slices.Equal(wrapped, want) {
-		t.Fatalf("wrapped tools = %v, want %v", wrapped, want)
+	want := []kit.Tool{base, plugin, contributed, extra}
+	if !slices.Equal(registered, want) {
+		t.Fatalf("registered tools = %v, want %v", registered, want)
 	}
 }
 
@@ -377,15 +382,16 @@ func TestFactoryUsesPreparedTools(t *testing.T) {
 	)
 	selected := kittest.NewTool(t, "selected", "Selected tool")
 	prepared := kittest.NewTool(t, "selected", "Prepared tool", kittest.ToolResult{Result: "prepared output"})
-	factory := New(kit.AgentConfig{}, staticModelResolver{model},
-		WithContributors(contribute(Contribution{Tools: []kit.Tool{selected}})),
-		WithToolMiddleware(func(build BuildContext, tool kit.Tool) (kit.Tool, error) {
-			if build.Request.ExecutionID != "execution-1" || tool != selected {
-				t.Fatalf("unexpected preparation: execution=%q, tool=%v", build.Request.ExecutionID, tool)
-			}
+	prepare := func(build agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
+		if build.ExecutionID != "execution-1" || tool != selected {
+			t.Fatalf("unexpected preparation: execution=%q, tool=%v", build.ExecutionID, tool)
+		}
 
-			return prepared, nil
-		}),
+		return prepared, nil
+	}
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
+		agent.WithToolSetFactory(toolSetWith(prepare)),
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{selected}})),
 	)
 
 	preview := inspect(t, factory, testBuildRequest())
@@ -394,12 +400,12 @@ func TestFactoryUsesPreparedTools(t *testing.T) {
 		t.Fatalf("preview tools = %v, want prepared tool", preview.Tools)
 	}
 
-	built, err := factory.Build(context.Background(), testBuildRequest())
+	built, err := factory.Build(t.Context(), testBuildRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := built.Run(context.Background(), kit.NewUserMessage(kit.NewTextContent("use selected"))); err != nil {
+	if _, err := built.Run(t.Context(), kit.NewUserMessage(kit.NewTextContent("use selected"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -420,15 +426,16 @@ func TestFactoryPreparesToolsRegisteredByOptions(t *testing.T) {
 	}})
 	original := kittest.NewTool(t, "plugin_tool", "original")
 	prepared := kittest.NewTool(t, "plugin_tool", "prepared", kittest.ToolResult{Result: "ready"})
-	factory := New(kit.AgentConfig{}, staticModelResolver{model},
-		WithContributors(contribute(Contribution{Options: []adkagent.Option{adkagent.WithTools(original)}})),
-		WithToolMiddleware(func(_ BuildContext, tool kit.Tool) (kit.Tool, error) {
-			if tool != original {
-				t.Fatal("unexpected tool registered")
-			}
+	prepare := func(_ agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
+		if tool != original {
+			t.Fatal("unexpected tool registered")
+		}
 
-			return prepared, nil
-		}),
+		return prepared, nil
+	}
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
+		agent.WithToolSetFactory(toolSetWith(prepare)),
+		agent.WithContributors(contribute(agent.Contribution{Options: []adkagent.Option{adkagent.WithTools(original)}})),
 	)
 
 	built, err := factory.Build(t.Context(), testBuildRequest())
@@ -448,40 +455,62 @@ func TestFactoryPreparesToolsRegisteredByOptions(t *testing.T) {
 	original.AssertNeverCalled(t)
 }
 
-func TestFactoryToolMiddlewareFailureStopsBuild(t *testing.T) {
+func TestFactoryReturnsToolSetCreationError(t *testing.T) {
 	t.Parallel()
 
-	failure := errors.New("cannot prepare tool")
-	model := kittest.NewModel(t)
-	factory := New(kit.AgentConfig{}, staticModelResolver{model},
-		WithContributors(contribute(Contribution{Tools: []kit.Tool{kittest.NewTool(t, "lookup", "")}})),
-		WithToolMiddleware(func(BuildContext, kit.Tool) (kit.Tool, error) {
+	failure := errors.New("cannot create tool set")
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
+		agent.WithToolSetFactory(func(agent.BuildContext) (kit.ToolSet, error) {
 			return nil, failure
 		}),
 	)
 
-	if _, err := factory.Build(context.Background(), testBuildRequest()); !errors.Is(err, failure) {
+	if _, err := factory.Build(t.Context(), testBuildRequest()); !errors.Is(err, failure) {
+		t.Fatalf("Build() error = %v, want %v", err, failure)
+	}
+}
+
+func TestFactoryReturnsToolRegistrationError(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("cannot prepare tool")
+	model := kittest.NewModel(t)
+	prepare := func(agent.BuildContext, kit.Tool) (kit.Tool, error) {
+		return nil, failure
+	}
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
+		agent.WithToolSetFactory(toolSetWith(prepare)),
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{kittest.NewTool(t, "lookup", "")}})),
+	)
+
+	if _, err := factory.Build(t.Context(), testBuildRequest()); !errors.Is(err, failure) {
 		t.Fatalf("Build() error = %v, want preparation failure", err)
 	}
 
 	model.AssertNeverCalled(t)
 }
 
-func contribute(contribution Contribution) Contributor {
-	return ContributorFunc(func(context.Context, BuildContext) (Contribution, error) {
+func toolSetWith(middleware agent.ToolMiddleware) agent.ToolSetFactory {
+	return func(build agent.BuildContext) (kit.ToolSet, error) {
+		return agent.NewToolSet(build, middleware), nil
+	}
+}
+
+func contribute(contribution agent.Contribution) agent.Contributor {
+	return agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
 		return contribution, nil
 	})
 }
 
-func inspect(t *testing.T, factory *Factory, request BuildRequest) kit.AgentContext {
+func inspect(t *testing.T, factory *agent.Factory, request agent.BuildRequest) kit.AgentContext {
 	t.Helper()
 
-	built, err := factory.Build(context.Background(), request)
+	built, err := factory.Build(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	inspected, err := built.Context(context.Background())
+	inspected, err := built.Context(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,14 +526,14 @@ func (r staticModelResolver) Resolve(context.Context) (kit.Model, error) {
 	return r.model, nil
 }
 
-func testBuildRequest() BuildRequest {
+func testBuildRequest() agent.BuildRequest {
 	return testBuildRequestOn(entry.NewMemoryStore())
 }
 
-func testBuildRequestOn(store entry.Store) BuildRequest {
-	return BuildRequest{
+func testBuildRequestOn(store entry.Store) agent.BuildRequest {
+	return agent.BuildRequest{
 		SessionID:   "session-1",
 		ExecutionID: "execution-1",
-		History:     NewHistory("session-1", "execution-1", store, event.NewBroker("session-1", store)),
+		History:     agent.NewHistory("session-1", "execution-1", store, event.NewBroker("session-1", store)),
 	}
 }

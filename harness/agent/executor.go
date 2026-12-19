@@ -9,133 +9,150 @@ import (
 	adkagent "github.com/vitaliiPsl/crappy-adk/agent"
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
+	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 )
-
-var errUnrecordedToolResult = errors.New("tool result was not recorded before execution ended; the tool may have changed external state, so verify it before retrying")
 
 const (
 	ExecutorName = "agent"
 	EventType    = "agent.event"
 )
 
+var (
+	errUnrecordedToolResult = errors.New("tool result was not recorded before execution ended; the tool may have changed external state, so verify it before retrying")
+
+	_ execution.Executor = (*Executor)(nil)
+)
+
 type Executor struct {
 	factory *Factory
 }
-
-var _ execution.Executor = (*Executor)(nil)
 
 func NewExecutor(factory *Factory) *Executor {
 	return &Executor{factory: factory}
 }
 
 func (e *Executor) Execute(ctx context.Context, params execution.ExecuteParams) error {
-	var input kit.Message
-	if err := json.Unmarshal(params.Input, &input); err != nil {
-		return fmt.Errorf("decode agent input: %w", err)
-	}
-
-	latest, found, err := params.Entries.Latest(ctx, params.SessionID, MessageEntryType)
-	if err != nil {
-		return fmt.Errorf("read execution history: %w", err)
-	}
-
-	inputs := []kit.Message{input}
-	if found && latest.ExecutionID == params.ExecutionID {
-		var message kit.Message
-		if err := json.Unmarshal(latest.Payload, &message); err != nil {
-			return fmt.Errorf("decode latest message: %w", err)
-		}
-
-		if message.Role == kit.RoleModel && len(message.ToolCalls()) == 0 {
-			return nil
-		}
-
-		inputs = nil
-	}
-
-	history := NewHistory(params.SessionID, params.ExecutionID, params.Entries, params.Events)
-	if err := e.completeToolResults(ctx, history, params); err != nil {
+	input, completed, err := recoverExecution(ctx, params)
+	if err != nil || completed {
 		return err
 	}
 
-	var options []adkagent.Option
-	if params.Steer != nil {
-		options = append(options, adkagent.WithOnTurnStart(func(run *kit.RunContext) error {
-			return steer(run.Context, params, history)
-		}))
-	}
-
-	built, err := e.factory.Build(ctx, BuildRequest{
+	history := NewHistory(params.SessionID, params.ExecutionID, params.Entries, params.Events)
+	request := BuildRequest{
 		SessionID:    params.SessionID,
 		ExecutionID:  params.ExecutionID,
 		State:        params.State,
 		History:      history,
 		Interactions: params.Interactions,
-	}, options...)
+	}
+
+	var options []adkagent.Option
+	if params.Steer != nil {
+		options = append(options, adkagent.WithOnTurnStart(
+			applySteering(params.Steer, history),
+			),
+		)
+	}
+
+	built, err := e.factory.Build(ctx, request, options...)
 	if err != nil {
 		return fmt.Errorf("build agent: %w", err)
 	}
 
-	stream := built.Stream(ctx, inputs...)
+	stream := built.Stream(ctx, input...)
+	if err := consumeStream(ctx, params.Events, params.ExecutionID, stream); err != nil {
+		repairErr := repairToolResults(context.WithoutCancel(ctx), history)
 
-	var runErr error
-	for value := range stream.Iter() {
-		if err := params.Events.Emit(ctx, params.ExecutionID, EventType, value); err != nil {
-			runErr = err
-
-			break
-		}
-	}
-
-	if _, err := stream.Result(); runErr == nil {
-		runErr = err
-	}
-
-	if runErr != nil {
-		runErr = errors.Join(runErr, e.completeToolResults(context.WithoutCancel(ctx), history, params))
-	}
-
-	return runErr
-}
-
-func (*Executor) completeToolResults(ctx context.Context, history *History, params execution.ExecuteParams) error {
-	messages, err := history.Messages(ctx)
-	if err != nil {
-		return fmt.Errorf("read history: %w", err)
-	}
-
-	calls := unresolvedToolCalls(messages)
-	if len(calls) == 0 {
-		return nil
-	}
-
-	latest, _, err := params.Entries.Latest(ctx, params.SessionID, MessageEntryType)
-	if err != nil {
-		return fmt.Errorf("find tool execution: %w", err)
-	}
-
-	for _, call := range calls {
-		result := kit.NewToolResult(call, kit.ToolOutput{}, errUnrecordedToolResult)
-		message := kit.NewToolMessage(kit.NewToolResultContent(result))
-
-		if err := params.Events.Commit(ctx, latest.ExecutionID, MessageEntryType, message); err != nil {
-			return fmt.Errorf("record result for tool call %s: %w", call.ID, err)
-		}
+		return errors.Join(err, repairErr)
 	}
 
 	return nil
 }
 
-func steer(ctx context.Context, params execution.ExecuteParams, history *History) error {
-	return params.Steer(ctx, func(payload json.RawMessage) error {
-		var message kit.Message
-		if err := json.Unmarshal(payload, &message); err != nil {
-			return fmt.Errorf("decode steering input: %w", err)
-		}
+func applySteering(steer execution.SteerFunc, history *History) kit.OnTurnStart {
+	return func(run *kit.RunContext) error {
+		return steer(run.Context, func(payload json.RawMessage) error {
+			var message kit.Message
+			if err := json.Unmarshal(payload, &message); err != nil {
+				return fmt.Errorf("decode steering input: %w", err)
+			}
 
-		return history.Append(ctx, message)
-	})
+			return history.Append(run.Context, message)
+		})
+	}
+}
+
+func consumeStream(
+	ctx context.Context,
+	events event.Publisher,
+	executionID string,
+	stream *kit.Stream[kit.AgentEvent, kit.AgentResponse],
+) error {
+	for value := range stream.Iter() {
+		if err := events.Emit(ctx, executionID, EventType, value); err != nil {
+			return err
+		}
+	}
+
+	_, err := stream.Result()
+
+	return err
+}
+
+func recoverExecution(ctx context.Context, params execution.ExecuteParams) ([]kit.Message, bool, error) {
+	var input kit.Message
+	if err := json.Unmarshal(params.Input, &input); err != nil {
+		return nil, false, fmt.Errorf("decode agent input: %w", err)
+	}
+
+	latest, found, err := params.Entries.Latest(ctx, params.SessionID, MessageEntryType)
+	if err != nil {
+		return nil, false, fmt.Errorf("read execution history: %w", err)
+	}
+
+	if !found {
+		return []kit.Message{input}, false, nil
+	}
+
+	var message kit.Message
+	if err := json.Unmarshal(latest.Payload, &message); err != nil {
+		return nil, false, fmt.Errorf("decode latest message: %w", err)
+	}
+
+	hasToolCalls := message.Role == kit.RoleModel && len(message.ToolCalls()) > 0
+	if message.Role == kit.RoleTool || hasToolCalls {
+		history := NewHistory(params.SessionID, latest.ExecutionID, params.Entries, params.Events)
+		if err := repairToolResults(ctx, history); err != nil {
+			return nil, false, err
+		}
+	}
+
+	if latest.ExecutionID != params.ExecutionID {
+		return []kit.Message{input}, false, nil
+	}
+
+	completed := message.Role == kit.RoleModel && !hasToolCalls
+
+	return nil, completed, nil
+}
+
+func repairToolResults(ctx context.Context, history *History) error {
+	messages, err := history.Messages(ctx)
+	if err != nil {
+		return fmt.Errorf("read history: %w", err)
+	}
+
+	for _, call := range unresolvedToolCalls(messages) {
+		result := kit.NewToolResult(call, kit.ToolOutput{}, errUnrecordedToolResult)
+		message := kit.NewToolMessage(kit.NewToolResultContent(result))
+
+		if err := history.Append(ctx, message); err != nil {
+			return fmt.Errorf("record result for tool call %s: %w", call.ID, err)
+		}
+	}
+
+	return nil
 }
 
 func unresolvedToolCalls(messages []kit.Message) []kit.ToolCall {

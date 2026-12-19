@@ -57,10 +57,10 @@ func (c *Contributor) Contribute(
 	return agent.Contribution{
 		Options: []adkagent.Option{
 			adkagent.WithOnModelRequestReady(
-				c.beforeModelRequest(build.Request.History, inputLimit),
+				c.beforeModelRequest(build.History, inputLimit),
 			),
 			adkagent.WithOnModelError(
-				c.onModelError(build.Request.History),
+				c.onModelError(build.History),
 			),
 		},
 	}, nil

@@ -1,7 +1,6 @@
-package agent
+package agent_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
 
+	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
@@ -21,10 +21,10 @@ import (
 func TestHistoryAppendRecordsExecutionAttribution(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	store := entry.NewMemoryStore()
 
-	history := NewHistory("session", "execution", store, event.NewBroker("session", store))
+	history := agent.NewHistory("session", "execution", store, event.NewBroker("session", store))
 	if err := history.Append(ctx, kit.NewUserMessage(kit.NewTextContent("hello")), kit.NewModelMessage(kit.NewTextContent("hi"))); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestHistoryAppendRecordsExecutionAttribution(t *testing.T) {
 	}
 
 	for _, value := range stored {
-		if value.ExecutionID != "execution" || value.Type != MessageEntryType {
+		if value.ExecutionID != "execution" || value.Type != agent.MessageEntryType {
 			t.Fatalf("unexpected message entry: %+v", value)
 		}
 	}
@@ -73,14 +73,14 @@ func TestHistoryMessagesProjectsLatestCompaction(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
+			ctx := t.Context()
 
 			store := entry.NewMemoryStore()
 			if _, err := store.Append(ctx, "session", test.entries...); err != nil {
 				t.Fatal(err)
 			}
 
-			messages, err := NewHistory("session", "execution", store, event.NewBroker("session", store)).Messages(ctx)
+			messages, err := agent.NewHistory("session", "execution", store, event.NewBroker("session", store)).Messages(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,14 +95,14 @@ func TestHistoryMessagesProjectsLatestCompaction(t *testing.T) {
 func TestHistoryMessagesReturnsFreshValues(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	store := entry.NewMemoryStore()
 
 	if _, err := store.Append(ctx, "session", messageEntry(t, kit.NewUserMessage(kit.NewTextContent("first")))); err != nil {
 		t.Fatal(err)
 	}
 
-	history := NewHistory("session", "execution", store, event.NewBroker("session", store))
+	history := agent.NewHistory("session", "execution", store, event.NewBroker("session", store))
 
 	messages, err := history.Messages(ctx)
 	if err != nil {
@@ -127,16 +127,16 @@ func TestHistoryMessagesRejectsMalformedRecords(t *testing.T) {
 	for _, value := range []entry.Entry{
 		{Type: compaction.EntryType, Payload: json.RawMessage(`{"objective":"summary","retained":{}}`)},
 		{Type: compaction.EntryType, Payload: json.RawMessage(`bad json`)},
-		{Type: MessageEntryType, Payload: json.RawMessage(`bad json`)},
+		{Type: agent.MessageEntryType, Payload: json.RawMessage(`bad json`)},
 	} {
-		ctx := context.Background()
+		ctx := t.Context()
 
 		store := entry.NewMemoryStore()
 		if _, err := store.Append(ctx, "session", value); err != nil {
 			t.Fatal(err)
 		}
 
-		_, err := NewHistory("session", "execution", store, event.NewBroker("session", store)).Messages(ctx)
+		_, err := agent.NewHistory("session", "execution", store, event.NewBroker("session", store)).Messages(ctx)
 		if err == nil || !strings.Contains(err.Error(), "entry 1") {
 			t.Fatalf("%s %s: error = %v", value.Type, value.Payload, err)
 		}
@@ -146,7 +146,7 @@ func TestHistoryMessagesRejectsMalformedRecords(t *testing.T) {
 func TestHistoryReconstructsCompactedMessagesAfterReopen(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	root := t.TempDir()
 
 	storage, err := jsonl.Open(ctx, root)
@@ -169,7 +169,7 @@ func TestHistoryReconstructsCompactedMessagesAfterReopen(t *testing.T) {
 
 	store := reopened.EntryStore()
 
-	messages, err := NewHistory("session", "next", store, event.NewBroker("session", store)).Messages(ctx)
+	messages, err := agent.NewHistory("session", "next", store, event.NewBroker("session", store)).Messages(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestHistoryReconstructsCompactedMessagesAfterReopen(t *testing.T) {
 func TestHistoryCompactCommitsCompactionForExecution(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	store := entry.NewMemoryStore()
 	broker := event.NewBroker("session", store)
 	original := []kit.Message{
@@ -191,7 +191,7 @@ func TestHistoryCompactCommitsCompactionForExecution(t *testing.T) {
 		kit.NewModelMessage(kit.NewTextContent("recent reply")),
 	}
 
-	if err := broker.Commit(ctx, "previous", MessageEntryType, original[0], original[1]); err != nil {
+	if err := broker.Commit(ctx, "previous", agent.MessageEntryType, original[0], original[1]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -208,7 +208,7 @@ func TestHistoryCompactCommitsCompactionForExecution(t *testing.T) {
 		FinishReason: kit.FinishReasonStop,
 		Usage:        usage,
 	}})
-	history := NewHistory("session", "execution", store, broker)
+	history := agent.NewHistory("session", "execution", store, broker)
 
 	if compacted, err := history.Compact(ctx, newCompactor(t, model)); err != nil || !compacted {
 		t.Fatalf("Compact() = %v, error = %v", compacted, err)
@@ -242,11 +242,11 @@ func TestHistoryCompactCommitsCompactionForExecution(t *testing.T) {
 func TestHistoryCompactSkipsEmptyHistory(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	model := kittest.NewModel(t)
 	store := entry.NewMemoryStore()
 
-	compacted, err := NewHistory("session", "execution", store, event.NewBroker("session", store)).Compact(ctx, newCompactor(t, model))
+	compacted, err := agent.NewHistory("session", "execution", store, event.NewBroker("session", store)).Compact(ctx, newCompactor(t, model))
 	if err != nil || compacted {
 		t.Fatalf("Compact() = %v, error = %v", compacted, err)
 	}
@@ -270,7 +270,7 @@ func TestHistoryCompactKeepsHistoryOnFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx := context.Background()
+			ctx := t.Context()
 			usage := kit.Usage{InputTokens: 7, OutputTokens: 3}
 			model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
 				Message: kit.NewModelMessage(kit.NewTextContent(output)), FinishReason: kit.FinishReasonStop, Usage: usage,
@@ -281,7 +281,7 @@ func TestHistoryCompactKeepsHistoryOnFailure(t *testing.T) {
 				store.failingType = compaction.EntryType
 			}
 
-			history := NewHistory("session", "execution", store, event.NewBroker("session", store))
+			history := agent.NewHistory("session", "execution", store, event.NewBroker("session", store))
 
 			original := kit.NewUserMessage(kit.NewTextContent("original work"))
 			if err := history.Append(ctx, original); err != nil {
@@ -334,7 +334,7 @@ func receiveEvent(t *testing.T, subscription event.Subscription) event.Event {
 func messageEntry(t *testing.T, message kit.Message) entry.Entry {
 	t.Helper()
 
-	return encodedEntry(t, MessageEntryType, message)
+	return encodedEntry(t, agent.MessageEntryType, message)
 }
 
 func compactionEntry(t *testing.T, objective string, retained ...kit.Message) entry.Entry {

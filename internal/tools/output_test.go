@@ -225,7 +225,7 @@ func TestCappedPreviewPreservesUTF8AndLimit(t *testing.T) {
 func executeWithOutputCap(t *testing.T, middleware agent.ToolMiddleware, output kit.ToolOutput, toolErr error) (kit.ToolOutput, error) {
 	t.Helper()
 
-	wrapped, err := middleware(agent.BuildContext{Request: agent.BuildRequest{SessionID: "session"}}, testTool{
+	wrapped, err := middleware(agent.BuildContext{BuildRequest: agent.BuildRequest{SessionID: "session"}}, testTool{
 		definition: kit.ToolDefinition{Name: "test"},
 		execute: func(*kit.RunContext, kit.ToolCall) (kit.ToolOutput, error) {
 			return output, toolErr

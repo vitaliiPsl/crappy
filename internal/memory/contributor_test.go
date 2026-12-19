@@ -64,7 +64,7 @@ func TestContributorUsesCurrentWorkdirWithoutWriting(t *testing.T) {
 		}
 
 		contribution, err := contributor.Contribute(ctx, agent.BuildContext{
-			Request: agent.BuildRequest{SessionID: "session", State: sessionState},
+			BuildRequest: agent.BuildRequest{SessionID: "session", State: sessionState},
 		})
 		if err != nil {
 			t.Fatal(err)

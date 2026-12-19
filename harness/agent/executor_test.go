@@ -1,4 +1,4 @@
-package agent
+package agent_test
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kittest"
 	adktool "github.com/vitaliiPsl/crappy-adk/x/tool"
 
+	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
@@ -38,10 +40,10 @@ func TestExecutorUsesSessionInteractions(t *testing.T) {
 			Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
 		}},
 	)
-	contributor := ContributorFunc(func(_ context.Context, build BuildContext) (Contribution, error) {
-		return Contribution{Tools: []kit.Tool{
+	contributor := agent.ContributorFunc(func(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
+		return agent.Contribution{Tools: []kit.Tool{
 			adktool.MustNew("ask", "Ask a question", func(run *kit.RunContext, question interaction.Question) (interaction.Answer, error) {
-				return build.Request.Interactions.Ask(run.Context, build.Request.ExecutionID, question)
+				return build.Interactions.Ask(run.Context, build.ExecutionID, question)
 			}),
 		}}, nil
 	})
@@ -53,7 +55,7 @@ func TestExecutorUsesSessionInteractions(t *testing.T) {
 	}
 	defer subscription.Close()
 
-	current, err := opened.Execute(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent("prepare a report"))))
+	current, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("prepare a report"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +139,9 @@ func TestExecutorConsumesSteeringBeforeNextModelCall(t *testing.T) {
 			Message: kit.NewModelMessage(kit.NewTextContent("queued work handled")), FinishReason: kit.FinishReasonStop,
 		}},
 	)
-	opened, store := newSteeringAgentSession(ctx, t, model, contribute(Contribution{Tools: []kit.Tool{wait}}))
+	opened, store := newSteeringAgentSession(ctx, t, model, contribute(agent.Contribution{Tools: []kit.Tool{wait}}))
 
-	first, err := opened.Execute(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent("initial"))))
+	first, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("initial"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,13 +152,13 @@ func TestExecutorConsumesSteeringBeforeNextModelCall(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	ordinary, err := opened.Execute(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent("later"))))
+	ordinary, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("later"))))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, text := range []string{"focus on scheduling", "also inspect cancellation"} {
-		if err := opened.Steer(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent(text)))); err != nil {
+		if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent(text)))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,7 +193,7 @@ func TestExecutorConsumesSteeringBeforeNextModelCall(t *testing.T) {
 			executionIDs[value.ExecutionID] = true
 		}
 
-		if value.Type != MessageEntryType {
+		if value.Type != agent.MessageEntryType {
 			continue
 		}
 
@@ -251,9 +253,9 @@ func TestExecutorQueuesSteeringThatMissesLastBoundary(t *testing.T) {
 			Message: kit.NewModelMessage(kit.NewTextContent("follow-up finished")), FinishReason: kit.FinishReasonStop,
 		}},
 	)
-	opened, _ := newSteeringAgentSession(ctx, t, model, contribute(Contribution{Options: []adkagent.Option{gate}}))
+	opened, _ := newSteeringAgentSession(ctx, t, model, contribute(agent.Contribution{Options: []adkagent.Option{gate}}))
 
-	first, err := opened.Execute(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent("initial"))))
+	first, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("initial"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +266,7 @@ func TestExecutorQueuesSteeringThatMissesLastBoundary(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	if err := opened.Steer(ctx, execution.NewRequest(ExecutorName, kit.NewUserMessage(kit.NewTextContent("late steering")))); err != nil {
+	if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("late steering")))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -304,7 +306,7 @@ func TestExecutorQueuesSteeringThatMissesLastBoundary(t *testing.T) {
 	}
 }
 
-func newSteeringAgentSession(ctx context.Context, t *testing.T, model kit.Model, contributors ...Contributor) (*session.Session, *entry.MemoryStore) {
+func newSteeringAgentSession(ctx context.Context, t *testing.T, model kit.Model, contributors ...agent.Contributor) (*session.Session, *entry.MemoryStore) {
 	t.Helper()
 
 	states := state.NewMemoryStore()
@@ -314,7 +316,7 @@ func newSteeringAgentSession(ctx context.Context, t *testing.T, model kit.Model,
 
 	store := entry.NewMemoryStore()
 	registry := execution.NewRegistry()
-	registry.Register(ExecutorName, NewExecutor(New(kit.AgentConfig{}, staticModelResolver{model}, WithContributors(contributors...))))
+	registry.Register(agent.ExecutorName, agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}, agent.WithContributors(contributors...))))
 
 	events := event.NewBroker("session", store)
 	interactions := interaction.NewBroker(ctx, "session", events)
@@ -329,90 +331,7 @@ func newSteeringAgentSession(ctx context.Context, t *testing.T, model kit.Model,
 	return opened, store
 }
 
-func TestExecutorCompletesMissingToolResults(t *testing.T) {
-	t.Parallel()
-
-	firstCall := kit.NewToolCall("call-1", "first", nil)
-	secondCall := kit.NewToolCall("call-2", "second", nil)
-	modelMessage := kit.NewModelMessage(
-		kit.NewToolCallContent(firstCall),
-		kit.NewToolCallContent(secondCall),
-	)
-	firstResult := kit.NewToolMessage(kit.NewToolResultContent(
-		kit.NewToolResult(firstCall, kit.NewToolOutput(kit.NewTextContent("done")), nil),
-	))
-
-	modelPayload, err := json.Marshal(modelMessage)
-	if err != nil {
-		t.Fatalf("encode model message: %v", err)
-	}
-
-	resultPayload, err := json.Marshal(firstResult)
-	if err != nil {
-		t.Fatalf("encode tool result: %v", err)
-	}
-
-	store := entry.NewMemoryStore()
-
-	_, err = store.Append(
-		context.Background(),
-		"session-1",
-		entry.Entry{
-			ExecutionID: "execution-1",
-			Type:        execution.EntryType,
-			Payload:     json.RawMessage(`{"id":"execution-1","executor":"agent","input":null,"status":"running"}`),
-		},
-		entry.Entry{
-			ExecutionID: "execution-1",
-			Type:        "message",
-			Payload:     modelPayload,
-		},
-		entry.Entry{
-			ExecutionID: "execution-1",
-			Type:        "message",
-			Payload:     resultPayload,
-		},
-	)
-	if err != nil {
-		t.Fatalf("Append() error = %v", err)
-	}
-
-	params := execution.ExecuteParams{SessionID: "session-1", ExecutionID: "execution-1", Entries: store, Events: event.NewBroker("session-1", store)}
-	history := NewHistory(params.SessionID, params.ExecutionID, params.Entries, params.Events)
-
-	if err := (NewExecutor(nil)).completeToolResults(context.Background(), history, params); err != nil {
-		t.Fatalf("completeToolResults() error = %v", err)
-	}
-
-	entries, err := store.List(context.Background(), "session-1", 0)
-	if err != nil {
-		t.Fatalf("List() error = %v", err)
-	}
-
-	if got, want := len(entries), 4; got != want {
-		t.Fatalf("entries = %d, want %d", got, want)
-	}
-
-	if entries[3].Type != "message" || entries[3].ExecutionID != "execution-1" {
-		t.Fatalf("reconciled entry = %#v", entries[3])
-	}
-
-	var message kit.Message
-	if err := json.Unmarshal(entries[3].Payload, &message); err != nil {
-		t.Fatalf("decode reconciled message: %v", err)
-	}
-
-	results := message.ToolResults()
-	if len(results) != 1 || results[0].Call.ID != secondCall.ID {
-		t.Fatalf("reconciled results = %+v, want second tool result", results)
-	}
-
-	if results[0].Error != errUnrecordedToolResult.Error() {
-		t.Fatalf("tool result error = %q, want %q", results[0].Error, errUnrecordedToolResult)
-	}
-}
-
-func TestUnresolvedToolCalls(t *testing.T) {
+func TestExecutorRepairsOnlyMissingToolResults(t *testing.T) {
 	t.Parallel()
 
 	firstCall := kit.NewToolCall("call-1", "first", nil)
@@ -431,6 +350,7 @@ func TestUnresolvedToolCalls(t *testing.T) {
 	tests := []struct {
 		name     string
 		messages []kit.Message
+		resume   bool
 		want     []string
 	}{
 		{
@@ -441,6 +361,12 @@ func TestUnresolvedToolCalls(t *testing.T) {
 		{
 			name:     "partial results",
 			messages: []kit.Message{toolCalls, firstResult},
+			want:     []string{secondCall.ID},
+		},
+		{
+			name:     "resume with partial results",
+			messages: []kit.Message{kit.NewUserMessage(kit.NewTextContent("continue")), toolCalls, firstResult},
+			resume:   true,
 			want:     []string{secondCall.ID},
 		},
 		{
@@ -459,14 +385,61 @@ func TestUnresolvedToolCalls(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			calls := unresolvedToolCalls(test.messages)
-			if len(calls) != len(test.want) {
-				t.Fatalf("unresolved calls = %+v, want IDs %v", calls, test.want)
+			ctx := t.Context()
+			store := entry.NewMemoryStore()
+
+			events := event.NewBroker("session", store)
+			defer events.Close()
+
+			previous := agent.NewHistory("session", "previous", store, events)
+			if err := previous.Append(ctx, test.messages...); err != nil {
+				t.Fatal(err)
 			}
 
-			for index, want := range test.want {
-				if calls[index].ID != want {
-					t.Fatalf("unresolved call %d ID = %q, want %q", index, calls[index].ID, want)
+			model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
+				Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
+			}})
+			executor := agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}))
+
+			executionID := "next"
+			if test.resume {
+				executionID = "previous"
+			}
+
+			err := executor.Execute(ctx, execution.ExecuteParams{
+				SessionID: "session", ExecutionID: executionID, Input: agentInput(t, "continue"), Entries: store, Events: events,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			entries, err := store.List(ctx, "session", uint64(len(test.messages)))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			wantEntries := len(test.want) + 1
+			if !test.resume {
+				wantEntries++
+			}
+
+			if len(entries) != wantEntries {
+				t.Fatalf("expected %d new entries, got %+v", wantEntries, entries)
+			}
+
+			for i, id := range test.want {
+				if entries[i].Type != agent.MessageEntryType || entries[i].ExecutionID != "previous" {
+					t.Fatalf("unexpected repair entry: %+v", entries[i])
+				}
+
+				var message kit.Message
+				if err := json.Unmarshal(entries[i].Payload, &message); err != nil {
+					t.Fatal(err)
+				}
+
+				results := message.ToolResults()
+				if len(results) != 1 || results[0].Call.ID != id || !strings.Contains(results[0].Error, "verify it before retrying") {
+					t.Fatalf("expected missing result warning for %s, got %+v", id, results)
 				}
 			}
 		})
@@ -476,7 +449,7 @@ func TestUnresolvedToolCalls(t *testing.T) {
 func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 	t.Parallel()
 
-	store := &failingStore{Store: entry.NewMemoryStore(), failingType: MessageEntryType, failure: errors.New("storage unavailable")}
+	store := &failingStore{Store: entry.NewMemoryStore(), failingType: agent.MessageEntryType, failure: errors.New("storage unavailable")}
 	broker := event.NewBroker("session-1", store)
 	call := kit.NewToolCall("call-1", "write", nil)
 
@@ -485,8 +458,8 @@ func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := store.Store.Append(context.Background(), "session-1", entry.Entry{
-		ExecutionID: "previous", Type: MessageEntryType, Payload: payload,
+	if _, err := store.Store.Append(t.Context(), "session-1", entry.Entry{
+		ExecutionID: "previous", Type: agent.MessageEntryType, Payload: payload,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -496,16 +469,16 @@ func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 	model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
 		Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
 	}})
-	configured := NewExecutor(New(kit.AgentConfig{}, staticModelResolver{model}, WithContributors(
-		ContributorFunc(func(context.Context, BuildContext) (Contribution, error) {
+	configured := agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}, agent.WithContributors(
+		agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
 			builds++
 
-			return Contribution{}, nil
+			return agent.Contribution{}, nil
 		}),
 	)))
 
 	params := execution.ExecuteParams{SessionID: "session-1", ExecutionID: "next", Input: agentInput(t, "continue"), Entries: store, Events: broker}
-	if err := configured.Execute(context.Background(), params); !errors.Is(err, store.failure) {
+	if err := configured.Execute(t.Context(), params); !errors.Is(err, store.failure) {
 		t.Fatalf("failed history repair = %v", err)
 	}
 
@@ -515,7 +488,7 @@ func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 
 	store.failingType = ""
 
-	if err := configured.Execute(context.Background(), params); err != nil {
+	if err := configured.Execute(t.Context(), params); err != nil {
 		t.Fatal(err)
 	}
 
@@ -523,7 +496,7 @@ func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 		t.Fatalf("agent builds = %d", builds)
 	}
 
-	entries, err := store.List(context.Background(), "session-1", 0)
+	entries, err := store.List(t.Context(), "session-1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,16 +529,20 @@ func TestExecutorContinuesConversationAcrossExecutions(t *testing.T) {
 			Message: kit.NewModelMessage(kit.NewTextContent("second response")), FinishReason: kit.FinishReasonStop, Usage: usages[1],
 		}},
 	)
-	store := entry.NewMemoryStore()
+	store := &countingStore{Store: entry.NewMemoryStore()}
 	broker := event.NewBroker("session-1", store)
-	executor := NewExecutor(New(kit.AgentConfig{}, staticModelResolver{model}))
+	executor := agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}))
 
 	executionIDs := []string{"execution-1", "execution-2"}
 	for i, input := range []string{"first input", "second input"} {
 		params := execution.ExecuteParams{SessionID: "session-1", ExecutionID: executionIDs[i], Input: agentInput(t, input), Entries: store, Events: broker}
-		if err := executor.Execute(context.Background(), params); err != nil {
+		if err := executor.Execute(t.Context(), params); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	if store.lists != len(executionIDs) {
+		t.Fatalf("history scans = %d, want one per model request", store.lists)
 	}
 
 	var sent []string
@@ -577,13 +554,13 @@ func TestExecutorContinuesConversationAcrossExecutions(t *testing.T) {
 		t.Fatalf("second request messages = %q", sent)
 	}
 
-	entries, err := store.List(context.Background(), "session-1", 0)
+	entries, err := store.List(t.Context(), "session-1", 0)
 	if err != nil || len(entries) != 4 {
 		t.Fatalf("entries = %+v, error = %v, want input and response per execution", entries, err)
 	}
 
 	for i, value := range entries {
-		if value.Type != MessageEntryType || value.ExecutionID != executionIDs[i/2] {
+		if value.Type != agent.MessageEntryType || value.ExecutionID != executionIDs[i/2] {
 			t.Fatalf("entry %d = %+v, want message from %s", i, value, executionIDs[i/2])
 		}
 	}
@@ -612,20 +589,20 @@ func TestExecutorResumesWithoutDuplicatingInputOrCompletedTools(t *testing.T) {
 	)
 	store := entry.NewMemoryStore()
 	broker := event.NewBroker("session", store)
-	factory := New(kit.AgentConfig{}, staticModelResolver{model}, WithContributors(
-		ContributorFunc(func(context.Context, BuildContext) (Contribution, error) {
-			return Contribution{Tools: []kit.Tool{tool}}, nil
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model}, agent.WithContributors(
+		agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
+			return agent.Contribution{Tools: []kit.Tool{tool}}, nil
 		}),
 	))
 	params := execution.ExecuteParams{
 		SessionID: "session", ExecutionID: "work", Input: agentInput(t, "write the file"), Entries: store, Events: broker,
 	}
 
-	if err := NewExecutor(factory).Execute(context.Background(), params); !errors.Is(err, context.Canceled) {
+	if err := agent.NewExecutor(factory).Execute(t.Context(), params); !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupted execution = %v", err)
 	}
 
-	if err := NewExecutor(factory).Execute(context.Background(), params); err != nil {
+	if err := agent.NewExecutor(factory).Execute(t.Context(), params); err != nil {
 		t.Fatal(err)
 	}
 
@@ -637,39 +614,50 @@ func TestExecutorResumesWithoutDuplicatingInputOrCompletedTools(t *testing.T) {
 		t.Fatalf("resumed model request = %+v", messages)
 	}
 
-	entries, err := store.List(context.Background(), "session", 0)
+	entries, err := store.List(t.Context(), "session", 0)
 	if err != nil || len(entries) != 4 {
 		t.Fatalf("resumed history = %+v, %v", entries, err)
 	}
 
 	for _, value := range entries {
-		if value.ExecutionID != params.ExecutionID || value.Type != MessageEntryType {
+		if value.ExecutionID != params.ExecutionID || value.Type != agent.MessageEntryType {
 			t.Fatalf("resumed history changed execution identity: %+v", value)
 		}
 	}
 }
 
-func TestExecutorResumesFinishedRunWithoutModelCall(t *testing.T) {
+func TestExecutorSkipsBuildWhenResumingFinishedRun(t *testing.T) {
 	t.Parallel()
 
 	model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
 		Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
 	}})
 	store := entry.NewMemoryStore()
-	factory := New(kit.AgentConfig{}, staticModelResolver{model})
+	builds := 0
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
+		agent.WithContributors(agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
+			builds++
+
+			return agent.Contribution{}, nil
+		})),
+	)
 	params := execution.ExecuteParams{
 		SessionID: "session", ExecutionID: "work", Input: agentInput(t, "hi"), Entries: store, Events: event.NewBroker("session", store),
 	}
 
 	for range 2 {
-		if err := NewExecutor(factory).Execute(context.Background(), params); err != nil {
+		if err := agent.NewExecutor(factory).Execute(t.Context(), params); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	model.AssertCallCount(t, 1)
 
-	entries, err := store.List(context.Background(), "session", 0)
+	if builds != 1 {
+		t.Fatalf("built %d agents, want 1", builds)
+	}
+
+	entries, err := store.List(t.Context(), "session", 0)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("history after resume = %+v, %v", entries, err)
 	}
@@ -688,7 +676,7 @@ func TestExecutorPublishesAgentEvents(t *testing.T) {
 	store := entry.NewMemoryStore()
 	broker := event.NewBroker("session-1", store)
 
-	subscription, err := broker.Subscribe(context.Background(), 0)
+	subscription, err := broker.Subscribe(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,11 +684,11 @@ func TestExecutorPublishesAgentEvents(t *testing.T) {
 	t.Cleanup(subscription.Close)
 
 	params := execution.ExecuteParams{SessionID: "session-1", ExecutionID: "execution-1", Input: agentInput(t, "hi"), Entries: store, Events: broker}
-	if err := NewExecutor(New(kit.AgentConfig{}, staticModelResolver{model})).Execute(context.Background(), params); err != nil {
+	if err := agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model})).Execute(t.Context(), params); err != nil {
 		t.Fatal(err)
 	}
 
-	for i, wantType := range []string{MessageEntryType, EventType, MessageEntryType, EventType} {
+	for i, wantType := range []string{agent.MessageEntryType, agent.EventType, agent.MessageEntryType, agent.EventType} {
 		received := receiveEvent(t, subscription)
 		if received.Type != wantType || received.ExecutionID != "execution-1" {
 			t.Fatalf("event %d = %+v, want %s from execution-1", i, received, wantType)
@@ -719,6 +707,82 @@ func TestExecutorPublishesAgentEvents(t *testing.T) {
 			t.Fatalf("content delta = %+v, want hello", delta)
 		}
 	}
+}
+
+func TestExecutorRepairsToolCallAfterEventDeliveryFails(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	store := entry.NewMemoryStore()
+
+	events := event.NewBroker("session", store)
+	defer events.Close()
+
+	failure := errors.New("event delivery failed")
+	call := kit.NewToolCall("call-1", "write", nil)
+	tool := kittest.NewTool(t, "write", "Write a file")
+	model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
+		Message: kit.NewModelMessage(kit.NewToolCallContent(call)), FinishReason: kit.FinishReasonToolCall,
+	}})
+	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{tool}})),
+	)
+
+	err := agent.NewExecutor(factory).Execute(ctx, execution.ExecuteParams{
+		SessionID:   "session",
+		ExecutionID: "work",
+		Input:       agentInput(t, "write"),
+		Entries:     store,
+		Events:      failingPublisher{Publisher: events, cancel: cancel, err: failure},
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("Execute() = %v, want delivery failure", err)
+	}
+
+	tool.AssertNeverCalled(t)
+
+	messages, err := agent.NewHistory("session", "work", store, events).Messages(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(messages) != 3 {
+		t.Fatalf("expected input, tool call and missing result, got %+v", messages)
+	}
+
+	results := messages[2].ToolResults()
+	if len(results) != 1 || results[0].Call.ID != call.ID || results[0].Error == "" {
+		t.Fatalf("missing tool result = %+v", results)
+	}
+}
+
+type failingPublisher struct {
+	event.Publisher
+	cancel context.CancelFunc
+	err    error
+}
+
+func (p failingPublisher) Emit(ctx context.Context, executionID, eventType string, payload any) error {
+	if value, ok := payload.(kit.AgentEvent); ok && value.Type == kit.EventMessage {
+		p.cancel()
+
+		return p.err
+	}
+
+	return p.Publisher.Emit(ctx, executionID, eventType, payload)
+}
+
+type countingStore struct {
+	entry.Store
+	lists int
+}
+
+func (s *countingStore) List(ctx context.Context, sessionID string, afterID uint64) ([]entry.Entry, error) {
+	s.lists++
+
+	return s.Store.List(ctx, sessionID, afterID)
 }
 
 type failingStore struct {

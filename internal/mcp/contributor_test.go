@@ -93,13 +93,14 @@ func TestContributorDiscoversAndExecutesPreparedMCPTools(t *testing.T) {
 		return "/tmp/discovered-output.txt", nil
 	})
 	factory := agent.New(kit.AgentConfig{}, contributorModelResolver{model},
-		agent.WithToolSetFactory(func(registry kit.ToolSet) (kit.ToolSet, error) {
+		agent.WithToolSetFactory(func(build agent.BuildContext) (kit.ToolSet, error) {
+			registry := agent.NewToolSet(build, capOutput, tools.Timeout(limits))
+
 			return discovery.NewToolSet(registry, func(tool kit.Tool) bool {
 				return strings.HasPrefix(tool.Definition().Name, ToolPrefix)
 			})
 		}),
 		agent.WithContributors(NewContributor(connections)),
-		agent.WithToolMiddleware(capOutput, tools.Timeout(limits)),
 	)
 	store := entry.NewMemoryStore()
 	broker := event.NewBroker("session", store)

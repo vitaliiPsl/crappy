@@ -14,14 +14,14 @@ import (
 
 const MessageEntryType = "message"
 
+var _ kit.History = (*History)(nil)
+
 type History struct {
 	sessionID   string
 	executionID string
 	entries     entry.Store
 	events      event.Publisher
 }
-
-var _ kit.History = (*History)(nil)
 
 func NewHistory(sessionID, executionID string, entries entry.Store, events event.Publisher) *History {
 	return &History{

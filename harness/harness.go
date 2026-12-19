@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
@@ -117,11 +119,7 @@ func (h *Harness) CreateSession(ctx context.Context, values map[string]any) (*se
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.ctx.Err() != nil {
-		return nil, ErrClosed
-	}
-
-	if err := ctx.Err(); err != nil {
+	if err := h.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 
@@ -141,11 +139,7 @@ func (h *Harness) Session(ctx context.Context, sessionID string) (*session.Sessi
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.ctx.Err() != nil {
-		return nil, ErrClosed
-	}
-
-	if err := ctx.Err(); err != nil {
+	if err := h.checkOpen(ctx); err != nil {
 		return nil, err
 	}
 
@@ -168,11 +162,7 @@ func (h *Harness) DeleteSession(ctx context.Context, sessionID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.ctx.Err() != nil {
-		return ErrClosed
-	}
-
-	if err := ctx.Err(); err != nil {
+	if err := h.checkOpen(ctx); err != nil {
 		return err
 	}
 
@@ -196,20 +186,20 @@ func (h *Harness) DeleteSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (h *Harness) openSession(ctx context.Context, sessionID string) (*session.Session, error) {
-	state := state.New(h.sessions, sessionID)
+func (h *Harness) checkOpen(ctx context.Context) error {
+	if h.ctx.Err() != nil {
+		return ErrClosed
+	}
+
+	return ctx.Err()
+}
+
+func (h *Harness) openSession(caller context.Context, sessionID string) (*session.Session, error) {
+	values := state.New(h.sessions, sessionID)
 	events := event.NewBroker(sessionID, h.entries)
 	interactions := interaction.NewBroker(h.ctx, sessionID, events)
 
-	opened, err := session.New(
-		h.ctx,
-		sessionID,
-		state,
-		h.entries,
-		events,
-		interactions,
-		h.executors,
-	)
+	opened, err := session.New(h.ctx, sessionID, values, h.entries, events, interactions, h.executors)
 	if err != nil {
 		if h.ctx.Err() != nil {
 			return nil, ErrClosed
@@ -226,7 +216,7 @@ func (h *Harness) openSession(ctx context.Context, sessionID string) (*session.S
 
 	h.opened[sessionID] = opened
 
-	if err := ctx.Err(); err != nil {
+	if err := caller.Err(); err != nil {
 		return nil, err
 	}
 
@@ -235,11 +225,7 @@ func (h *Harness) openSession(ctx context.Context, sessionID string) (*session.S
 
 func (h *Harness) closeSessions() {
 	h.mu.Lock()
-
-	opened := make([]*session.Session, 0, len(h.opened))
-	for _, s := range h.opened {
-		opened = append(opened, s)
-	}
+	opened := slices.Collect(maps.Values(h.opened))
 	h.mu.Unlock()
 
 	for _, s := range opened {

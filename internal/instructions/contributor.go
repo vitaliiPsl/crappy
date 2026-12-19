@@ -16,7 +16,7 @@ func NewContributor() *Contributor {
 }
 
 func (*Contributor) Contribute(ctx context.Context, build agent.BuildContext) (agent.Contribution, error) {
-	directory, err := workdir.Resolve(ctx, build.Request.State)
+	directory, err := workdir.Resolve(ctx, build.State)
 	if err != nil {
 		return agent.Contribution{}, err
 	}

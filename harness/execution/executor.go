@@ -10,6 +10,8 @@ import (
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
+type SteerFunc func(ctx context.Context, accept func(json.RawMessage) error) error
+
 type ExecuteParams struct {
 	SessionID   string
 	ExecutionID string
@@ -23,7 +25,7 @@ type ExecuteParams struct {
 
 	// Steer removes inputs after accept succeeds. Call it synchronously
 	// from Execute, with a single consumer, to keep delivery ordered with execution.
-	Steer func(ctx context.Context, accept func(json.RawMessage) error) error
+	Steer SteerFunc
 }
 
 type Executor interface {

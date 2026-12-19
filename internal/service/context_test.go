@@ -35,10 +35,14 @@ func TestContextInspectsEffectiveInputsWithoutExecution(t *testing.T) {
 	model := kittest.NewModel(t)
 	tool := kittest.NewTool(t, "lookup", "Search for information")
 	agents := agent.New(kit.AgentConfig{Instructions: "Be concise."}, contextModelResolver{model},
-		agent.WithToolMiddleware(tools.Timeout(tools.Config{Timeout: time.Second, MaxTimeout: time.Minute})),
+		agent.WithToolSetFactory(func(build agent.BuildContext) (kit.ToolSet, error) {
+			timeout := tools.Timeout(tools.Config{Timeout: time.Second, MaxTimeout: time.Minute})
+
+			return agent.NewToolSet(build, timeout), nil
+		}),
 		agent.WithContributors(agent.ContributorFunc(func(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
-			if build.Request.ExecutionID != "" {
-				t.Fatalf("inspection created an execution ID: %q", build.Request.ExecutionID)
+			if build.ExecutionID != "" {
+				t.Fatalf("inspection created an execution ID: %q", build.ExecutionID)
 			}
 
 			return agent.Contribution{

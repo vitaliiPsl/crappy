@@ -23,6 +23,6 @@ func (*Contributor) Contribute(_ context.Context, build agent.BuildContext) (age
 	return agent.Contribution{
 		Source:       "User interaction",
 		Instructions: []string{instructions},
-		Tools:        []kit.Tool{NewTool(build.Request.Interactions, build.Request.ExecutionID)},
+		Tools:        []kit.Tool{NewTool(build.Interactions, build.ExecutionID)},
 	}, nil
 }

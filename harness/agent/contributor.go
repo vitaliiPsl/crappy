@@ -8,8 +8,8 @@ import (
 )
 
 type BuildContext struct {
-	Request BuildRequest
-	Model   kit.Model
+	BuildRequest
+	Model kit.Model
 }
 
 type Contribution struct {
@@ -27,9 +27,6 @@ type Contributor interface {
 
 type ContributorFunc func(context.Context, BuildContext) (Contribution, error)
 
-func (fn ContributorFunc) Contribute(
-	ctx context.Context,
-	build BuildContext,
-) (Contribution, error) {
+func (fn ContributorFunc) Contribute(ctx context.Context, build BuildContext) (Contribution, error) {
 	return fn(ctx, build)
 }
