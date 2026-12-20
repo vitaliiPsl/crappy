@@ -73,7 +73,7 @@ func (m *Model) respond(message promptview.Submit) tea.Cmd {
 	sessionID := m.sessionID
 
 	return func() tea.Msg {
-		err := m.service.Respond(m.ctx, sessionID, message.RequestID, message.Answer)
+		err := m.services.Respond(m.ctx, sessionID, message.RequestID, message.Answer)
 
 		return promptResponseMsg{target: m, requestID: message.RequestID, err: err}
 	}

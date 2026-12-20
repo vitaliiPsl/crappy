@@ -48,7 +48,7 @@ func (m *Model) showSessions() tea.Cmd {
 
 func (m *Model) showContext() tea.Cmd {
 	return m.showOutput("context", func(ctx context.Context, sessionID string) (string, error) {
-		data, err := m.service.Context(ctx, sessionID)
+		data, err := m.services.GetContext(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -59,7 +59,7 @@ func (m *Model) showContext() tea.Cmd {
 
 func (m *Model) showMCP() tea.Cmd {
 	return m.showOutput("mcp", func(ctx context.Context, _ string) (string, error) {
-		servers, err := m.service.ListMCPServers(ctx)
+		servers, err := m.services.ListMCPServers(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -91,7 +91,7 @@ func (m *Model) compact() tea.Cmd {
 	sessionID := m.sessionID
 
 	return func() tea.Msg {
-		id, err := m.service.Compact(m.ctx, sessionID)
+		id, err := m.services.Sessions.Compact(m.ctx, sessionID)
 
 		return executeResultMsg{target: m, executionID: id, err: err}
 	}
@@ -105,7 +105,7 @@ func (m *Model) resume() tea.Cmd {
 	sessionID := m.sessionID
 
 	return func() tea.Msg {
-		id, err := m.service.Resume(m.ctx, sessionID)
+		id, err := m.services.Sessions.Resume(m.ctx, sessionID)
 
 		return executeResultMsg{target: m, executionID: id, err: err}
 	}

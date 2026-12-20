@@ -9,6 +9,8 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/client/tui/commands"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/composer"
 	promptview "github.com/vitaliipsl/crappy/internal/client/tui/components/prompt"
@@ -17,11 +19,35 @@ import (
 	"github.com/vitaliipsl/crappy/internal/service"
 )
 
+type Sessions interface {
+	Create(context.Context, string) (state.Record, error)
+	Get(context.Context, string) (state.Record, error)
+	Execute(context.Context, string, ...kit.Content) (string, error)
+	Steer(context.Context, string, ...kit.Content) error
+	Resume(context.Context, string) (string, error)
+	Compact(context.Context, string) (string, error)
+	Subscribe(context.Context, string, uint64) (event.Subscription, error)
+}
+
+type Executions interface {
+	Cancel(context.Context, string, string) error
+	Wait(context.Context, string, string) (execution.Status, error)
+}
+
+type Services struct {
+	Sessions       Sessions
+	Executions     Executions
+	Respond        func(context.Context, string, string, interaction.Answer) error
+	GetModel       func(context.Context) (service.ModelSelection, error)
+	GetContext     func(context.Context, string) (service.ContextReport, error)
+	ListMCPServers func(context.Context) ([]service.MCPServer, error)
+}
+
 type Model struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	service      service.Service
+	services     Services
 	subscription event.Subscription
 	commands     *commands.Registry
 
@@ -44,13 +70,13 @@ type Model struct {
 	height     int
 }
 
-func New(ctx context.Context, app service.Service, sessionID string) *Model {
+func New(ctx context.Context, services Services, sessionID string) *Model {
 	ctx, cancel := context.WithCancel(ctx)
 
 	model := &Model{
 		ctx:        ctx,
 		cancel:     cancel,
-		service:    app,
+		services:   services,
 		sessionID:  sessionID,
 		loading:    make(map[string]bool),
 		transcript: transcript.New(),

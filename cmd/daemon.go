@@ -73,5 +73,5 @@ func serve(ctx context.Context, configuration settings.Settings, directory strin
 
 	defer func() { _ = listener.Close() }()
 
-	return daemon.New(runtime.Service(), runtime.Shutdown).Run(ctx, listener)
+	return daemon.New(runtime.Services(), runtime.Shutdown).Run(ctx, listener)
 }

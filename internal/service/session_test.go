@@ -7,13 +7,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/vitaliipsl/crappy/internal/config"
-
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 )
@@ -42,9 +39,9 @@ func TestGetSessionReadsStateWithoutConstructingRuntime(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := NewSessions(h, storage.SessionStore())
 
-	if record, err := app.GetSession(ctx, "saved"); err != nil || record.ID != "saved" {
+	if record, err := sessions.Get(ctx, "saved"); err != nil || record.ID != "saved" {
 		t.Fatalf("session query = %+v, %v", record, err)
 	}
 
@@ -52,7 +49,7 @@ func TestGetSessionReadsStateWithoutConstructingRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if record, err := app.GetSession(ctx, "saved"); err != nil || record.ID != "saved" {
+	if record, err := sessions.Get(ctx, "saved"); err != nil || record.ID != "saved" {
 		t.Fatalf("state query depends on host lifetime: %+v, %v", record, err)
 	}
 
@@ -74,7 +71,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := NewSessions(h, storage.SessionStore())
 
 	t.Chdir(t.TempDir())
 
@@ -83,7 +80,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := app.CreateSession(ctx, "")
+	first, err := sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,14 +94,14 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resumed, err := app.GetSession(ctx, first.ID)
+	resumed, err := sessions.Get(ctx, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	assertSessionWorkdir(t, resumed, firstDirectory)
 
-	second, err := app.CreateSession(ctx, "")
+	second, err := sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +132,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 	restarted := harness.New(storage)
 	t.Cleanup(func() { _ = restarted.Shutdown(ctx) })
 
-	app = NewLocal(config.Config{}, restarted, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions = NewSessions(restarted, storage.SessionStore())
 
 	for _, test := range []struct {
 		id      string
@@ -144,7 +141,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 		{id: first.ID, workdir: updatedDirectory},
 		{id: second.ID, workdir: secondDirectory},
 	} {
-		record, err := app.GetSession(ctx, test.id)
+		record, err := sessions.Get(ctx, test.id)
 		if err != nil {
 			t.Fatal(err)
 		}

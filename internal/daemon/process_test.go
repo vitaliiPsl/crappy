@@ -28,7 +28,7 @@ func TestManagerProcess(t *testing.T) {
 		client := api.NewClient(filepath.Join(root, "runtime", "socket"), root)
 		defer client.Close()
 
-		id, err := client.Execute(t.Context(), os.Getenv("CRAPPY_TEST_SESSION"), kit.NewTextContent("wait"))
+		id, err := client.Sessions.Execute(t.Context(), os.Getenv("CRAPPY_TEST_SESSION"), kit.NewTextContent("wait"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 	client := api.NewClient(manager.SocketPath(), root)
 	defer client.Close()
 
-	session, err := client.CreateSession(ctx, "")
+	session, err := client.Sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 	}
 
 	id := string(accepted)
-	if status, err := client.GetExecutionStatus(ctx, session.ID, id); err != nil || status != execution.Running {
+	if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != execution.Running {
 		t.Fatalf("after client process exit=%s, %v", status, err)
 	}
 
@@ -139,7 +139,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("detached result=%s, %v", status, err)
 	}
 
@@ -147,12 +147,12 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	interrupted, err := client.Execute(ctx, session.ID, kit.NewTextContent("wait"))
+	interrupted, err := client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("wait"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	queued, err := client.Execute(ctx, session.ID, kit.NewTextContent("quick"))
+	queued, err := client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("quick"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 	defer client.Close()
 
 	for id, want := range map[string]execution.Status{interrupted: execution.Interrupted, queued: execution.Queued} {
-		if status, err := client.GetExecutionStatus(ctx, session.ID, id); err != nil || status != want {
+		if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != want {
 			t.Fatalf("restored %s=%s, %v; want %s", id, status, err, want)
 		}
 	}
@@ -184,12 +184,12 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if resumed, err := client.Resume(ctx, session.ID); err != nil || resumed != interrupted {
+	if resumed, err := client.Sessions.Resume(ctx, session.ID); err != nil || resumed != interrupted {
 		t.Fatalf("resume=%s, %v", resumed, err)
 	}
 
 	for _, id := range []string{interrupted, queued} {
-		if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+		if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 			t.Fatalf("resumed outcome=%s, %v", status, err)
 		}
 	}
@@ -198,20 +198,20 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id, err = client.Execute(ctx, session.ID, kit.NewTextContent("wait"))
+	id, err = client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("wait"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := client.Cancel(ctx, session.ID, id); err != nil {
+	if err := client.Executions.Cancel(ctx, session.ID, id); err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Cancelled {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Cancelled {
 		t.Fatalf("cancel=%s, %v", status, err)
 	}
 
-	id, err = client.Execute(ctx, session.ID, kit.NewTextContent("wait"))
+	id, err = client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("wait"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 	client = api.NewClient(manager.SocketPath(), root)
 	defer client.Close()
 
-	if status, err := client.GetExecutionStatus(ctx, session.ID, id); err != nil || status != execution.Interrupted {
+	if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != execution.Interrupted {
 		t.Fatalf("after crash=%s, %v", status, err)
 	}
 
@@ -260,11 +260,11 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := client.Resume(ctx, session.ID); err != nil {
+	if _, err := client.Sessions.Resume(ctx, session.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("crash recovery=%s, %v", status, err)
 	}
 }

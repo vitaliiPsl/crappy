@@ -7,15 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vitaliipsl/crappy/internal/config"
-
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
 
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
-	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
@@ -50,7 +47,7 @@ func TestClientRunsSession(t *testing.T) {
 			var output bytes.Buffer
 
 			err = New(
-				service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil),
+				service.NewSessions(h, storage.SessionStore()),
 				"",
 				strings.NewReader("hi\n"),
 				&output,
@@ -83,7 +80,7 @@ func TestClientReportsFailedExecution(t *testing.T) {
 	var output bytes.Buffer
 
 	err = New(
-		service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil),
+		service.NewSessions(h, storage.SessionStore()),
 		"",
 		strings.NewReader("hi\n"),
 		&output,
@@ -127,7 +124,7 @@ func TestClientShowsPartialOutputAndFinishReason(t *testing.T) {
 
 	var output bytes.Buffer
 
-	local := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	local := service.NewSessions(h, storage.SessionStore())
 	if err := New(local, "", strings.NewReader("write a report\n"), &output).Run(t.Context()); err != nil {
 		t.Fatal(err)
 	}

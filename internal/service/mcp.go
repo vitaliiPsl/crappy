@@ -23,8 +23,16 @@ type MCPServer struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-func (s *Local) ListMCPServers(context.Context) ([]MCPServer, error) {
-	servers := s.mcpManager.Servers()
+type MCP struct {
+	manager *mcp.Manager
+}
+
+func NewMCP(manager *mcp.Manager) *MCP {
+	return &MCP{manager: manager}
+}
+
+func (s *MCP) ListServers(context.Context) ([]MCPServer, error) {
+	servers := s.manager.Servers()
 
 	result := make([]MCPServer, 0, len(servers))
 	for _, server := range servers {

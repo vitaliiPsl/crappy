@@ -8,26 +8,35 @@ import (
 	"github.com/vitaliipsl/crappy/internal/schedule"
 )
 
-func (s *Local) CreateSchedule(ctx context.Context, sessionID, instruction string, at time.Time) (schedule.Record, error) {
-	if _, err := s.GetSession(ctx, sessionID); err != nil {
+type Schedules struct {
+	sessions *Sessions
+	manager  *schedule.Manager
+}
+
+func NewSchedules(sessions *Sessions, manager *schedule.Manager) *Schedules {
+	return &Schedules{sessions: sessions, manager: manager}
+}
+
+func (s *Schedules) Create(ctx context.Context, sessionID, instruction string, at time.Time) (schedule.Record, error) {
+	if _, err := s.sessions.Get(ctx, sessionID); err != nil {
 		return schedule.Record{}, err
 	}
 
-	return s.scheduleManager.Create(ctx, sessionID, instruction, at)
+	return s.manager.Create(ctx, sessionID, instruction, at)
 }
 
-func (s *Local) GetSchedule(ctx context.Context, sessionID, id string) (schedule.Record, error) {
-	return s.scheduleManager.Get(ctx, sessionID, id)
+func (s *Schedules) Get(ctx context.Context, sessionID, id string) (schedule.Record, error) {
+	return s.manager.Get(ctx, sessionID, id)
 }
 
-func (s *Local) ListSchedules(ctx context.Context, sessionID string) ([]schedule.Record, error) {
+func (s *Schedules) List(ctx context.Context, sessionID string) ([]schedule.Record, error) {
 	if sessionID == "" {
 		return nil, harness.ErrSessionRequired
 	}
 
-	return s.scheduleManager.List(ctx, sessionID)
+	return s.manager.List(ctx, sessionID)
 }
 
-func (s *Local) CancelSchedule(ctx context.Context, sessionID, id string) (schedule.Record, error) {
-	return s.scheduleManager.Cancel(ctx, sessionID, id)
+func (s *Schedules) Cancel(ctx context.Context, sessionID, id string) (schedule.Record, error) {
+	return s.manager.Cancel(ctx, sessionID, id)
 }

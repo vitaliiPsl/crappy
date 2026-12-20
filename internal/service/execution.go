@@ -4,38 +4,38 @@ import (
 	"context"
 	"errors"
 
-	"github.com/vitaliiPsl/crappy-adk/kit"
-
-	"github.com/vitaliipsl/crappy/harness/agent"
-	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
+	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session"
 )
 
-func (s *Local) Execute(ctx context.Context, sessionID string, content ...kit.Content) (string, error) {
-	opened, err := s.harness.Session(ctx, sessionID)
+type Executions struct {
+	harness *harness.Harness
+}
+
+func NewExecutions(h *harness.Harness) *Executions {
+	return &Executions{harness: h}
+}
+
+func (s *Executions) Get(ctx context.Context, sessionID, executionID string) (execution.Status, error) {
+	current, err := s.lookup(ctx, sessionID, executionID)
 	if err != nil {
 		return "", err
 	}
 
-	current, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(content...)))
+	return current.Status()
+}
+
+func (s *Executions) Wait(ctx context.Context, sessionID, executionID string) (execution.Status, error) {
+	current, err := s.lookup(ctx, sessionID, executionID)
 	if err != nil {
 		return "", err
 	}
 
-	return current.ID(), nil
+	return current.Wait(ctx)
 }
 
-func (s *Local) Steer(ctx context.Context, sessionID string, content ...kit.Content) error {
-	opened, err := s.harness.Session(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-
-	return opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(content...)))
-}
-
-func (s *Local) Cancel(ctx context.Context, sessionID, executionID string) error {
+func (s *Executions) Cancel(ctx context.Context, sessionID, executionID string) error {
 	opened, err := s.harness.Session(ctx, sessionID)
 	if err != nil {
 		return err
@@ -48,58 +48,11 @@ func (s *Local) Cancel(ctx context.Context, sessionID, executionID string) error
 	return nil
 }
 
-func (s *Local) Resume(ctx context.Context, sessionID string) (string, error) {
+func (s *Executions) lookup(ctx context.Context, sessionID, executionID string) (*session.Execution, error) {
 	opened, err := s.harness.Session(ctx, sessionID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	current, err := opened.Resume(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	return current.ID(), nil
-}
-
-func (s *Local) Compact(ctx context.Context, sessionID string) (string, error) {
-	opened, err := s.harness.Session(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-
-	current, err := opened.Execute(ctx, execution.NewRequest(compactionexec.ExecutorName, nil))
-	if err != nil {
-		return "", err
-	}
-
-	return current.ID(), nil
-}
-
-func (s *Local) GetExecutionStatus(ctx context.Context, sessionID, executionID string) (execution.Status, error) {
-	opened, err := s.harness.Session(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-
-	current, err := opened.Execution(ctx, executionID)
-	if err != nil {
-		return "", err
-	}
-
-	return current.Status()
-}
-
-func (s *Local) WaitExecution(ctx context.Context, sessionID, executionID string) (execution.Status, error) {
-	opened, err := s.harness.Session(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-
-	current, err := opened.Execution(ctx, executionID)
-	if err != nil {
-		return "", err
-	}
-
-	return current.Wait(ctx)
+	return opened.Execution(ctx, executionID)
 }

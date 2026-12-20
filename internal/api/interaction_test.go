@@ -13,8 +13,6 @@ import (
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
-	"github.com/vitaliipsl/crappy/harness/token"
-	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 
@@ -44,7 +42,11 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	h := harness.New(store, harness.WithExecutor(agent.ExecutorName, executor))
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	app := service.NewLocal(config.Config{}, h, store, nil, token.NewCharacterEstimator(), nil, nil)
+	app := service.Services{
+		Sessions:     service.NewSessions(h, store.SessionStore()),
+		Executions:   service.NewExecutions(h),
+		Interactions: service.NewInteractions(h),
+	}
 
 	handler := NewHandler(app, func() {})
 	defer handler.Close()
@@ -54,7 +56,7 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 
 	client.http.Transport = &handlerTransport{handler: handler}
 
-	opened, err := client.CreateSession(ctx, t.TempDir())
+	opened, err := client.Sessions.Create(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	}
 	defer events.Close()
 
-	id, err := client.Execute(ctx, opened.ID, kit.NewTextContent("Prepare the report"))
+	id, err := client.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Prepare the report"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,32 +93,32 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 
 	events.Close()
 
-	if pending, err := client.PendingPrompts(ctx, opened.ID); err != nil || len(pending) != 1 || pending[0].ID != request.ID {
+	if pending, err := client.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 1 || pending[0].ID != request.ID {
 		t.Fatalf("pending after disconnect = %+v, %v", pending, err)
 	}
 
-	other, err := client.CreateSession(ctx, t.TempDir())
+	other, err := client.Sessions.Create(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := client.Respond(ctx, other.ID, request.ID, want); !errors.Is(err, interaction.ErrNotFound) {
+	if err := client.Interactions.Respond(ctx, other.ID, request.ID, want); !errors.Is(err, interaction.ErrNotFound) {
 		t.Fatalf("response in another session = %v", err)
 	}
 
-	if err := client.Respond(ctx, opened.ID, request.ID, want); err != nil {
+	if err := client.Interactions.Respond(ctx, opened.ID, request.ID, want); err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, opened.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("execution = %s, %v", status, err)
 	}
 
-	if err := client.Respond(ctx, opened.ID, request.ID, want); !errors.Is(err, interaction.ErrNotFound) {
+	if err := client.Interactions.Respond(ctx, opened.ID, request.ID, want); !errors.Is(err, interaction.ErrNotFound) {
 		t.Fatalf("duplicate response = %v", err)
 	}
 
-	if pending, err := client.PendingPrompts(ctx, opened.ID); err != nil || len(pending) != 0 {
+	if pending, err := client.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 0 {
 		t.Fatalf("resolved pending = %+v, %v", pending, err)
 	}
 }

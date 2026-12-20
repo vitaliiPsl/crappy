@@ -6,17 +6,13 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/vitaliipsl/crappy/internal/config"
-
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
-	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
 
@@ -30,15 +26,12 @@ func TestUsageReadsPersistedFactsWithoutChangingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := harness.New(storage)
-	t.Cleanup(func() { _ = h.Shutdown(ctx) })
-
 	const sessionID = "saved"
 	if err := storage.SessionStore().Save(ctx, state.Record{ID: sessionID}); err != nil {
 		t.Fatal(err)
 	}
 
-	app := NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	report := NewUsage(storage)
 
 	events := event.NewBroker(sessionID, storage.EntryStore())
 	defer events.Close()
@@ -54,7 +47,7 @@ func TestUsageReadsPersistedFactsWithoutChangingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, err := app.Usage(ctx, sessionID); err != nil || got != message.Usage {
+	if got, err := report.Get(ctx, sessionID); err != nil || got != message.Usage {
 		t.Fatalf("first query = %+v, %v", got, err)
 	}
 
@@ -73,7 +66,7 @@ func TestUsageReadsPersistedFactsWithoutChangingHistory(t *testing.T) {
 	}
 
 	for range 2 {
-		usage, err := app.Usage(ctx, sessionID)
+		usage, err := report.Get(ctx, sessionID)
 		if want := (kit.Usage{InputTokens: 150, OutputTokens: 30, CacheReadTokens: 15}); err != nil || usage != want {
 			t.Fatalf("usage = %+v, error = %v; want %+v", usage, err, want)
 		}

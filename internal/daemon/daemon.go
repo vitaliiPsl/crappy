@@ -23,13 +23,13 @@ type Daemon struct {
 	stopOnce sync.Once
 }
 
-func New(service service.Service, shutdown func(context.Context) error) *Daemon {
+func New(services service.Services, shutdown func(context.Context) error) *Daemon {
 	daemon := &Daemon{
 		shutdown: shutdown,
 		stop:     make(chan struct{}),
 	}
 
-	daemon.api = api.NewHandler(service, daemon.requestStop)
+	daemon.api = api.NewHandler(services, daemon.requestStop)
 	daemon.server = &http.Server{
 		Handler:           daemon.api,
 		ReadHeaderTimeout: 5 * time.Second,

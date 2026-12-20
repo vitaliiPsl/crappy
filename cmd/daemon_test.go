@@ -36,16 +36,16 @@ func TestServeExposesAssistantOverSocket(t *testing.T) {
 		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg-test\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n")
 	}))
 
-	if sessions, err := client.ListSessions(ctx); err != nil || len(sessions) != 0 {
+	if sessions, err := client.Sessions.List(ctx); err != nil || len(sessions) != 0 {
 		t.Fatalf("daemon files appeared as conversations: %+v, %v", sessions, err)
 	}
 
-	session, err := client.CreateSession(ctx, "")
+	session, err := client.Sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	report, err := client.Context(ctx, session.ID)
+	report, err := client.Context.Get(ctx, session.ID)
 	if err != nil {
 		t.Fatalf("context tools=%d, %v", len(report.Tools), err)
 	}
@@ -63,12 +63,28 @@ func TestServeExposesAssistantOverSocket(t *testing.T) {
 		}
 	}
 
-	id, err := client.Execute(ctx, session.ID, kit.NewTextContent("Say done"))
+	if servers, err := client.MCP.ListServers(ctx); err != nil || len(servers) != 0 {
+		t.Fatalf("MCP servers = %+v, %v", servers, err)
+	}
+
+	at := time.Now().Add(time.Hour)
+
+	created, err := client.Schedules.Create(ctx, session.ID, "Check the report", at)
+	if err != nil || created.SessionID != session.ID || !created.At.Equal(at) || created.State != schedule.Scheduled {
+		t.Fatalf("created schedule = %+v, %v", created, err)
+	}
+
+	cancelled, err := client.Schedules.Cancel(ctx, session.ID, created.ID)
+	if err != nil || cancelled.ID != created.ID || cancelled.State != schedule.Cancelled {
+		t.Fatalf("cancelled schedule = %+v, %v", cancelled, err)
+	}
+
+	id, err := client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("Say done"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("outcome=%s, %v", status, err)
 	}
 
@@ -106,21 +122,21 @@ func TestServeRunsScheduledWorkWithoutConnectedClient(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"status\":\"completed\",\"output\":[%s]}}\n\n", output)
 	}))
 
-	session, err := client.CreateSession(ctx, "")
+	session, err := client.Sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	id, err := client.Execute(ctx, session.ID, kit.NewTextContent("Write scheduled-complete into result.txt in one second"))
+	id, err := client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("Write scheduled-complete into result.txt in one second"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("scheduling execution = %s, %v", status, err)
 	}
 
-	records, err := client.ListSchedules(ctx, session.ID)
+	records, err := client.Schedules.List(ctx, session.ID)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("scheduled records = %+v, %v", records, err)
 	}
@@ -145,11 +161,11 @@ func TestServeRunsScheduledWorkWithoutConnectedClient(t *testing.T) {
 	defer reconnected.Close()
 
 	scheduledID := waitForModelReply(ctx, t, reconnected, session.ID, "scheduled-complete")
-	if status, err := reconnected.WaitExecution(ctx, session.ID, scheduledID); err != nil || status != execution.Completed {
+	if status, err := reconnected.Executions.Wait(ctx, session.ID, scheduledID); err != nil || status != execution.Completed {
 		t.Fatalf("scheduled execution = %s, %v", status, err)
 	}
 
-	record, err := reconnected.GetSchedule(ctx, session.ID, records[0].ID)
+	record, err := reconnected.Schedules.Get(ctx, session.ID, records[0].ID)
 	if err != nil || record.State != schedule.Dispatched {
 		t.Fatalf("schedule after reconnect = %+v, %v", record, err)
 	}
@@ -261,7 +277,7 @@ func newServeFixture(ctx context.Context, t *testing.T, handler http.Handler) (s
 func waitForModelReply(ctx context.Context, t *testing.T, client *api.Client, sessionID, reply string) string {
 	t.Helper()
 
-	subscription, err := client.Subscribe(ctx, sessionID, 0)
+	subscription, err := client.Sessions.Subscribe(ctx, sessionID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

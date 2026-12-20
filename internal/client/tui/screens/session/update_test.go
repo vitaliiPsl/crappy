@@ -13,7 +13,7 @@ import (
 )
 
 func TestSubscriptionFailureIsVisibleWhileExecutionIsActive(t *testing.T) {
-	screen := New(context.Background(), nil, "session-1")
+	screen := New(context.Background(), Services{}, "session-1")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -30,7 +30,7 @@ func TestSubscriptionFailureIsVisibleWhileExecutionIsActive(t *testing.T) {
 }
 
 func TestClosedEventBrokerClearsActiveExecution(t *testing.T) {
-	screen := New(context.Background(), nil, "session-1")
+	screen := New(context.Background(), Services{}, "session-1")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -47,7 +47,7 @@ func TestClosedEventBrokerClearsActiveExecution(t *testing.T) {
 }
 
 func TestOutputResultIgnoresOtherAndClosedScreens(t *testing.T) {
-	screen := New(context.Background(), nil, "session-1")
+	screen := New(context.Background(), Services{}, "session-1")
 	screen.loading["context"] = true
 	screen.Update(outputMsg{sessionID: "session-1", command: "context"})
 
@@ -64,7 +64,7 @@ func TestOutputResultIgnoresOtherAndClosedScreens(t *testing.T) {
 }
 
 func TestSteeringFailurePreservesDraftAndAllowsRetry(t *testing.T) {
-	screen := New(t.Context(), nil, "session")
+	screen := New(t.Context(), Services{}, "session")
 	defer screen.Close()
 
 	screen.applyExecution(execution.Record{ID: "active", Status: execution.Running})

@@ -9,16 +9,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/api"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	sessionscreen "github.com/vitaliipsl/crappy/internal/client/tui/screens/session"
 	sessionsscreen "github.com/vitaliipsl/crappy/internal/client/tui/screens/sessions"
-	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
-func Run(ctx context.Context, app service.Service, directory string) error {
-	sessions, err := app.ListSessions(ctx)
+func Run(ctx context.Context, client *api.Client, directory string) error {
+	sessions, err := client.Sessions.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -28,20 +28,29 @@ func Run(ctx context.Context, app service.Service, directory string) error {
 		return err
 	}
 
+	services := sessionscreen.Services{
+		Sessions:       client.Sessions,
+		Executions:     client.Executions,
+		Respond:        client.Interactions.Respond,
+		GetModel:       client.Model.Get,
+		GetContext:     client.Context.Get,
+		ListMCPServers: client.MCP.ListServers,
+	}
+
 	root := newModel(
 		routes.Session(sessionID),
 		map[navigation.RouteName]navigation.Factory{
 			routes.SessionName: func(route navigation.Route) tea.Model {
 				return sessionscreen.New(
 					ctx,
-					app,
+					services,
 					route.Param(routes.ParamSessionID),
 				)
 			},
 			routes.SessionsName: func(route navigation.Route) tea.Model {
 				return sessionsscreen.New(
 					ctx,
-					app,
+					client.Sessions,
 					route.Param(routes.ParamSessionID),
 				)
 			},

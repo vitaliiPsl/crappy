@@ -20,7 +20,6 @@ import (
 	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
-	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
@@ -28,7 +27,7 @@ import (
 func TestHelpCommandWorksWhileExecutionIsActive(t *testing.T) {
 	t.Parallel()
 
-	screen := New(context.Background(), nil, "session-1")
+	screen := New(context.Background(), Services{}, "session-1")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -63,7 +62,7 @@ func TestNavigationCommandsWorkWhileExecutionIsActive(t *testing.T) {
 		{command: "/sessions", operation: navigation.OperationToggle, route: routes.SessionsName, sessionID: "session-1"},
 	} {
 		t.Run(test.command, func(t *testing.T) {
-			screen := New(context.Background(), nil, "session-1")
+			screen := New(context.Background(), Services{}, "session-1")
 			defer screen.Close()
 
 			screen.applyExecution(execution.Record{ID: "running", Status: execution.Running})
@@ -89,7 +88,7 @@ func TestInvalidCommandsStayOutOfConversation(t *testing.T) {
 	t.Parallel()
 
 	for _, text := range []string{"/unknown", "/compact extra", "/"} {
-		screen := New(context.Background(), nil, "")
+		screen := New(context.Background(), Services{}, "")
 		if command := screen.submit(text); command != nil {
 			t.Fatalf("invalid command %q submitted application work", text)
 		}
@@ -122,9 +121,10 @@ func TestContextCommandShowsLocalSnapshotsWhileExecutionIsActive(t *testing.T) {
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, agent.NewExecutor(agents)))
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := service.NewLocal(config.Config{}, h, storage, agents, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
+	inspector := service.NewContextInspector(h, storage.EntryStore(), agents, token.NewCharacterEstimator())
 
-	created, err := app.CreateSession(ctx, "")
+	created, err := sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestContextCommandShowsLocalSnapshotsWhileExecutionIsActive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	screen := New(ctx, app, opened.ID())
+	screen := New(ctx, Services{Sessions: sessions, GetContext: inspector.Get}, opened.ID())
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
@@ -182,7 +182,7 @@ func TestContextCommandShowsLocalSnapshotsWhileExecutionIsActive(t *testing.T) {
 		t.Fatal("help submitted application work")
 	}
 
-	resolved, err := app.Context(ctx, opened.ID())
+	resolved, err := inspector.Get(ctx, opened.ID())
 	if err != nil || len(resolved.Messages) != 2 {
 		t.Fatalf("command output entered agent context: %+v, %v", resolved.Messages, err)
 	}
@@ -209,9 +209,11 @@ func TestContextCommandRequiresExistingSession(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
+	agents := agent.New(kit.AgentConfig{}, contextModelResolver{kittest.NewModel(t)})
+	inspector := service.NewContextInspector(h, storage.EntryStore(), agents, token.NewCharacterEstimator())
 
-	screen := New(ctx, app, "")
+	screen := New(ctx, Services{GetContext: inspector.Get}, "")
 	defer screen.Close()
 
 	result := screen.submit("/context")().(outputMsg)
@@ -225,8 +227,8 @@ func TestContextCommandRequiresExistingSession(t *testing.T) {
 		t.Fatal("context failure did not remain local to the current screen")
 	}
 
-	if sessions, err := app.ListSessions(ctx); err != nil || len(sessions) != 0 {
-		t.Fatalf("context command created a session: %+v, %v", sessions, err)
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("context command created a session: %+v, %v", records, err)
 	}
 }
 
@@ -258,9 +260,10 @@ func TestCompactCommandUsesNormalExecutionLifecycle(t *testing.T) {
 	))
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	app := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
+	executions := service.NewExecutions(h)
 
-	screen := New(ctx, app, "")
+	screen := New(ctx, Services{Sessions: sessions, Executions: executions}, "")
 	defer screen.Close()
 
 	missing := screen.submit("/compact")().(executeResultMsg)
@@ -268,11 +271,11 @@ func TestCompactCommandUsesNormalExecutionLifecycle(t *testing.T) {
 		t.Fatalf("compaction without a session returned %v", missing.err)
 	}
 
-	if sessions, err := app.ListSessions(ctx); err != nil || len(sessions) != 0 {
-		t.Fatalf("compaction created an empty session: %+v, %v", sessions, err)
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("compaction created an empty session: %+v, %v", records, err)
 	}
 
-	created, err := app.CreateSession(ctx, "")
+	created, err := sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +299,7 @@ func TestCompactCommandUsesNormalExecutionLifecycle(t *testing.T) {
 		t.Fatal(queued.err)
 	}
 
-	if status, err := app.GetExecutionStatus(ctx, created.ID, queued.executionID); err != nil || status != execution.Queued {
+	if status, err := executions.Get(ctx, created.ID, queued.executionID); err != nil || status != execution.Queued {
 		t.Fatalf("compaction was not queued: %s, %v", status, err)
 	}
 
@@ -308,12 +311,12 @@ func TestCompactCommandUsesNormalExecutionLifecycle(t *testing.T) {
 	close(release)
 	screen.Update(wait())
 
-	result, err := app.WaitExecution(ctx, created.ID, accepted.executionID)
+	result, err := executions.Wait(ctx, created.ID, accepted.executionID)
 	if err != nil || result != execution.Completed {
 		t.Fatalf("compaction result = %+v, error = %v", result, err)
 	}
 
-	if status, err := app.WaitExecution(ctx, created.ID, queued.executionID); err != nil || status != execution.Completed {
+	if status, err := executions.Wait(ctx, created.ID, queued.executionID); err != nil || status != execution.Completed {
 		t.Fatalf("queued compaction = %s, %v", status, err)
 	}
 

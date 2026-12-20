@@ -11,25 +11,13 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/vitaliipsl/crappy/harness"
-	"github.com/vitaliipsl/crappy/harness/token"
-	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/mcp"
-	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
 
 func TestListMCPServersReportsConnectionStatus(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-
-	storage, err := jsonl.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	h := harness.New(storage)
-	t.Cleanup(func() { _ = h.Shutdown(ctx) })
+	ctx := t.Context()
 
 	tools := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "1"}, nil)
 	tools.AddTool(&mcpsdk.Tool{Name: "search", InputSchema: map[string]any{"type": "object"}},
@@ -45,23 +33,23 @@ func TestListMCPServersReportsConnectionStatus(t *testing.T) {
 	}))
 	t.Cleanup(locked.Close)
 
-	servers := mcp.NewManager(mcp.Config{ConnectTimeout: 5 * time.Second, Servers: []mcp.ServerConfig{
+	manager := mcp.NewManager(mcp.Config{ConnectTimeout: 5 * time.Second, Servers: []mcp.ServerConfig{
 		{Name: "work", URL: open.URL},
 		{Name: "locked", URL: locked.URL},
 		{Name: "broken", Command: "/does-not-exist/crappy-mcp-server"},
 	}}, loginRequired{})
-	t.Cleanup(func() { _ = servers.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
 
-	local := NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), servers, nil)
+	servers := NewMCP(manager)
 
-	before, err := local.ListMCPServers(ctx)
+	before, err := servers.ListServers(ctx)
 	if err != nil || len(before) != 3 || before[0] != (MCPServer{Name: "work", Status: MCPServerConnecting}) {
 		t.Fatalf("servers before connecting = %+v, %v", before, err)
 	}
 
-	_ = servers.Refresh(ctx)
+	_ = manager.Refresh(ctx)
 
-	after, err := local.ListMCPServers(ctx)
+	after, err := servers.ListServers(ctx)
 	if err != nil || len(after) != 3 {
 		t.Fatalf("servers after connecting = %+v, %v", after, err)
 	}

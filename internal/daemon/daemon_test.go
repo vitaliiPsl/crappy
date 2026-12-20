@@ -13,7 +13,6 @@ import (
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/api"
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
@@ -70,7 +69,12 @@ func newServerFixture(t *testing.T, root string, executor execution.Executor) *s
 	}
 
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, executor))
-	app := service.NewLocal(config.Config{ProviderID: "test", ModelID: "test-model"}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	app := service.Services{
+		Sessions:   service.NewSessions(h, storage.SessionStore()),
+		Executions: service.NewExecutions(h),
+		Usage:      service.NewUsage(storage),
+		Model:      service.NewModel(config.Config{ProviderID: "test", ModelID: "test-model"}),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 
 	fixture := &serverFixture{
@@ -153,16 +157,16 @@ func TestDaemonSteersRunningExecutionAndQueuesWhenIdle(t *testing.T) {
 		})
 	}))
 
-	if err := fixture.client.Steer(ctx, "missing", kit.NewTextContent("focus")); !errors.Is(err, state.ErrNotFound) {
+	if err := fixture.client.Sessions.Steer(ctx, "missing", kit.NewTextContent("focus")); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("unknown session = %v", err)
 	}
 
-	opened, err := fixture.client.CreateSession(ctx, "")
+	opened, err := fixture.client.Sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	first, err := fixture.client.Execute(ctx, opened.ID, kit.NewTextContent("work"))
+	first, err := fixture.client.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("work"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,17 +180,17 @@ func TestDaemonSteersRunningExecutionAndQueuesWhenIdle(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	if err := fixture.client.Steer(ctx, opened.ID, kit.NewTextContent("focus"), kit.NewTextContent("also check tests")); err != nil {
+	if err := fixture.client.Sessions.Steer(ctx, opened.ID, kit.NewTextContent("focus"), kit.NewTextContent("also check tests")); err != nil {
 		t.Fatal(err)
 	}
 
 	close(release)
 
-	if status, err := fixture.client.WaitExecution(ctx, opened.ID, first); err != nil || status != execution.Completed {
+	if status, err := fixture.client.Executions.Wait(ctx, opened.ID, first); err != nil || status != execution.Completed {
 		t.Fatalf("steered execution = %s, %v", status, err)
 	}
 
-	if err := fixture.client.Steer(ctx, opened.ID, kit.NewTextContent("idle")); err != nil {
+	if err := fixture.client.Sessions.Steer(ctx, opened.ID, kit.NewTextContent("idle")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,7 +203,7 @@ func TestDaemonSteersRunningExecutionAndQueuesWhenIdle(t *testing.T) {
 			t.Fatal("idle steering reused the completed execution")
 		}
 
-		if status, err := fixture.client.WaitExecution(ctx, opened.ID, id); err != nil || status != execution.Completed {
+		if status, err := fixture.client.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed {
 			t.Fatalf("idle steering = %s, %v", status, err)
 		}
 	case <-ctx.Done():
@@ -247,12 +251,12 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 	}))
 	requestContext, disconnect := context.WithCancel(ctx)
 
-	session, err := fixture.client.CreateSession(requestContext, "")
+	session, err := fixture.client.Sessions.Create(requestContext, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	id, err := fixture.client.Execute(requestContext, session.ID, kit.NewTextContent("work"))
+	id, err := fixture.client.Sessions.Execute(requestContext, session.ID, kit.NewTextContent("work"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +267,7 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	subscription, err := fixture.client.Subscribe(requestContext, session.ID, 0)
+	subscription, err := fixture.client.Sessions.Subscribe(requestContext, session.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,11 +287,11 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 	client := api.NewClient(filepath.Join(root, "runtime", "socket"), filepath.Join(root, "other"))
 	defer client.Close()
 
-	if status, err := client.GetExecutionStatus(ctx, session.ID, id); err != nil || status != execution.Running {
+	if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != execution.Running {
 		t.Fatalf("after disconnect: %s, %v", status, err)
 	}
 
-	reconnected, err := client.Subscribe(ctx, session.ID, cursor)
+	reconnected, err := client.Sessions.Subscribe(ctx, session.ID, cursor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +299,7 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 
 	close(release)
 
-	if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("outcome: %s, %v", status, err)
 	}
 
@@ -355,7 +359,7 @@ func TestDaemonSessionOperationsAndErrors(t *testing.T) {
 	for index, client := range []*api.Client{first, second} {
 		wantDirectory := filepath.Join(root, []string{"first", "second"}[index])
 
-		session, err := client.CreateSession(ctx, "")
+		session, err := client.Sessions.Create(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -365,46 +369,46 @@ func TestDaemonSessionOperationsAndErrors(t *testing.T) {
 			t.Fatalf("workdir=%q, error=%v", directory, err)
 		}
 
-		if _, err := client.GetSession(ctx, session.ID); err != nil {
+		if _, err := client.Sessions.Get(ctx, session.ID); err != nil {
 			t.Fatal(err)
 		}
 
-		id, err := client.Execute(ctx, session.ID, kit.NewTextContent("work"))
+		id, err := client.Sessions.Execute(ctx, session.ID, kit.NewTextContent("work"))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if status, err := client.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+		if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 			t.Fatalf("wait=%s, %v", status, err)
 		}
 
-		usage, err := client.Usage(ctx, session.ID)
+		usage, err := client.Usage.Get(ctx, session.ID)
 		if err != nil || usage.InputTokens != 7 || usage.OutputTokens != 4 {
 			t.Fatalf("usage=%+v, %v", usage, err)
 		}
 
-		if err := client.DeleteSession(ctx, session.ID); err != nil {
+		if err := client.Sessions.Delete(ctx, session.ID); err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err := client.GetSession(ctx, session.ID); !errors.Is(err, state.ErrNotFound) {
+		if _, err := client.Sessions.Get(ctx, session.ID); !errors.Is(err, state.ErrNotFound) {
 			t.Fatalf("missing session: %v", err)
 		}
 	}
 
-	if sessions, err := fixture.client.ListSessions(ctx); err != nil || len(sessions) != 0 {
+	if sessions, err := fixture.client.Sessions.List(ctx); err != nil || len(sessions) != 0 {
 		t.Fatalf("sessions=%+v, %v", sessions, err)
 	}
 
-	if model, err := fixture.client.GetModel(ctx); err != nil || model.ModelID != "test-model" {
+	if model, err := fixture.client.Model.Get(ctx); err != nil || model.ModelID != "test-model" {
 		t.Fatalf("model=%+v, %v", model, err)
 	}
 
-	if _, err := fixture.client.Context(ctx, ""); !errors.Is(err, harness.ErrSessionRequired) {
+	if _, err := fixture.client.Context.Get(ctx, ""); !errors.Is(err, harness.ErrSessionRequired) {
 		t.Fatalf("empty session: %v", err)
 	}
 
-	if _, err := fixture.client.Subscribe(ctx, "missing", 0); !errors.Is(err, state.ErrNotFound) {
+	if _, err := fixture.client.Sessions.Subscribe(ctx, "missing", 0); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("missing subscription: %v", err)
 	}
 }
@@ -415,12 +419,12 @@ func TestDaemonReportsLostEventConnection(t *testing.T) {
 
 	fixture := newServerFixture(t, newSocketRoot(t), execution.Func(func(context.Context, execution.ExecuteParams) error { return nil }))
 
-	session, err := fixture.client.CreateSession(ctx, "")
+	session, err := fixture.client.Sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	subscription, err := fixture.client.Subscribe(ctx, session.ID, 0)
+	subscription, err := fixture.client.Sessions.Subscribe(ctx, session.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

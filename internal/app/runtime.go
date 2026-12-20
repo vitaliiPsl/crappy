@@ -28,7 +28,7 @@ import (
 )
 
 type Runtime struct {
-	service   *service.Local
+	services  service.Services
 	harness   *harness.Harness
 	scheduler *schedule.Worker
 	jobs      *background.Worker
@@ -107,16 +107,19 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	mcpWorker := mcp.NewWorker(mcpManager, settings.MCP.PollInterval)
 	mcpWorker.Start()
 
+	sessions := service.NewSessions(runtime, storage.SessionStore())
+
 	return &Runtime{
-		service: service.NewLocal(
-			configuration,
-			runtime,
-			storage,
-			agents,
-			estimator,
-			mcpManager,
-			schedulesManager,
-		),
+		services: service.Services{
+			Sessions:     sessions,
+			Executions:   service.NewExecutions(runtime),
+			Interactions: service.NewInteractions(runtime),
+			Schedules:    service.NewSchedules(sessions, schedulesManager),
+			Context:      service.NewContextInspector(runtime, storage.EntryStore(), agents, estimator),
+			Usage:        service.NewUsage(storage),
+			Model:        service.NewModel(configuration),
+			MCP:          service.NewMCP(mcpManager),
+		},
 		harness:   runtime,
 		scheduler: sheduleWorker,
 		jobs:      jobWorker,
@@ -124,8 +127,8 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	}, nil
 }
 
-func (r *Runtime) Service() *service.Local {
-	return r.service
+func (r *Runtime) Services() service.Services {
+	return r.services
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {

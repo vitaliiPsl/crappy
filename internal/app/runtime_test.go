@@ -137,15 +137,15 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 
 	defer func() { _ = runtime.Shutdown(context.Background()) }()
 
-	app := runtime.Service()
+	app := runtime.Services()
 
-	opened, err := app.CreateSession(ctx, t.TempDir())
+	opened, err := app.Sessions.Create(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for found := false; !found; {
-		report, err := app.Context(ctx, opened.ID)
+		report, err := app.Context.Get(ctx, opened.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,12 +176,12 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 		t.Fatalf("context inspection executed work: tools=%d, model=%d", toolCalls.Load(), modelCalls.Load())
 	}
 
-	id, err := app.Execute(ctx, opened.ID, kit.NewTextContent("Find the latest work record"))
+	id, err := app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Find the latest work record"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.WaitExecution(ctx, opened.ID, id); err != nil || status != execution.Completed || toolCalls.Load() != 1 || modelCalls.Load() != 3 {
+	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed || toolCalls.Load() != 1 || modelCalls.Load() != 3 {
 		t.Fatalf("MCP execution = %s, %v; tool calls=%d, model calls=%d", status, err, toolCalls.Load(), modelCalls.Load())
 	}
 
@@ -251,14 +251,14 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 
 	t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
 
-	app := runtime.Service()
+	app := runtime.Services()
 
-	opened, err := app.CreateSession(ctx, t.TempDir())
+	opened, err := app.Sessions.Create(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	report, err := app.Context(ctx, opened.ID)
+	report, err := app.Context.Get(ctx, opened.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,13 +279,13 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 		t.Fatalf("inspection omitted ask_user or called the model: found=%v, calls=%d", found, requests.Load())
 	}
 
-	subscription, err := app.Subscribe(ctx, opened.ID, 0)
+	subscription, err := app.Sessions.Subscribe(ctx, opened.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer subscription.Close()
 
-	id, err := app.Execute(ctx, opened.ID, kit.NewTextContent("Prepare a report"))
+	id, err := app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Prepare a report"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,24 +307,24 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 	subscription.Close()
 	<-time.After(3 * toolConfig.Timeout)
 
-	if pending, err := app.PendingPrompts(ctx, opened.ID); err != nil || len(pending) != 1 {
+	if pending, err := app.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 1 {
 		t.Fatalf("question expired at the tool deadline: %+v, %v", pending, err)
 	}
 
-	if err := app.Respond(ctx, opened.ID, question.ID, interaction.Answer{Text: "Friday"}); err != nil {
+	if err := app.Interactions.Respond(ctx, opened.ID, question.ID, interaction.Answer{Text: "Friday"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.WaitExecution(ctx, opened.ID, id); err != nil || status != execution.Completed {
+	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("answered execution = %s, %v", status, err)
 	}
 
-	id, err = app.Execute(ctx, opened.ID, kit.NewTextContent("A straightforward request"))
+	id, err = app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("A straightforward request"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.WaitExecution(ctx, opened.ID, id); err != nil || status != execution.Completed || requests.Load() != 3 {
+	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed || requests.Load() != 3 {
 		t.Fatalf("ordinary execution = %s, %v; model calls=%d", status, err, requests.Load())
 	}
 }
@@ -380,16 +380,16 @@ func TestRuntimeLoadsMemoryAcrossFreshSessionsAndRestarts(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		app := runtime.Service()
+		app := runtime.Services()
 
 		t.Cleanup(func() { _ = runtime.Shutdown(ctx) })
 
-		session, err := app.CreateSession(ctx, directory)
+		session, err := app.Sessions.Create(ctx, directory)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		report, err := app.Context(ctx, session.ID)
+		report, err := app.Context.Get(ctx, session.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -516,21 +516,21 @@ func TestRuntimeSearchesSavedMemoriesAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		app := runtime.Service()
+		app := runtime.Services()
 
 		t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
 
-		session, err := app.CreateSession(ctx, t.TempDir())
+		session, err := app.Sessions.Create(ctx, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		id, err := app.Execute(ctx, session.ID, kit.NewTextContent("Recall my preferences"))
+		id, err := app.Sessions.Execute(ctx, session.ID, kit.NewTextContent("Recall my preferences"))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if status, err := app.WaitExecution(ctx, session.ID, id); err != nil || status != execution.Completed {
+		if status, err := app.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 			t.Fatalf("memory recall execution = %s, %v", status, err)
 		}
 
@@ -670,25 +670,25 @@ func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *te
 
 	t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
 
-	app := runtime.Service()
+	app := runtime.Services()
 
-	opened, err := app.CreateSession(ctx, directory)
+	opened, err := app.Sessions.Create(ctx, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	subscription, err := app.Subscribe(ctx, opened.ID, 0)
+	subscription, err := app.Sessions.Subscribe(ctx, opened.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer subscription.Close()
 
-	first, err := app.Execute(ctx, opened.ID, kit.NewTextContent("Run work in the background"))
+	first, err := app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Run work in the background"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.WaitExecution(ctx, opened.ID, first); err != nil || status != execution.Completed {
+	if status, err := app.Executions.Wait(ctx, opened.ID, first); err != nil || status != execution.Completed {
 		t.Fatalf("launcher execution = %s, %v", status, err)
 	}
 

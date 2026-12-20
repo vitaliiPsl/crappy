@@ -5,15 +5,31 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/vitaliiPsl/crappy-adk/kit"
-
+	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/harness/session/state"
+
+	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
-func (s *Local) Usage(ctx context.Context, sessionID string) (kit.Usage, error) {
-	if _, err := s.GetSession(ctx, sessionID); err != nil {
+type Usage struct {
+	sessions state.Store
+	entries  entry.Store
+}
+
+func NewUsage(store harness.Store) *Usage {
+	return &Usage{sessions: store.SessionStore(), entries: store.EntryStore()}
+}
+
+func (s *Usage) Get(ctx context.Context, sessionID string) (kit.Usage, error) {
+	if sessionID == "" {
+		return kit.Usage{}, harness.ErrSessionRequired
+	}
+
+	if _, err := s.sessions.Get(ctx, sessionID); err != nil {
 		return kit.Usage{}, err
 	}
 

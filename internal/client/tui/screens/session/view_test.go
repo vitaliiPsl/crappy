@@ -18,7 +18,7 @@ import (
 func TestViewShowsAgentContextAndUsage(t *testing.T) {
 	for _, thinking := range []string{"", "high"} {
 		t.Run("reasoning="+thinking, func(t *testing.T) {
-			screen := New(context.Background(), nil, "session-1")
+			screen := New(context.Background(), Services{}, "session-1")
 			defer screen.Close()
 
 			screen.model = service.ModelSelection{ProviderID: "openai", ModelID: "test-model", Thinking: thinking}
@@ -48,7 +48,7 @@ func TestViewShowsAgentContextAndUsage(t *testing.T) {
 func TestViewFitsWindowWithContext(t *testing.T) {
 	for _, size := range [][2]int{{40, 16}, {80, 20}, {120, 30}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
-			screen := New(context.Background(), nil, "session-1")
+			screen := New(context.Background(), Services{}, "session-1")
 			defer screen.Close()
 
 			screen.model = service.ModelSelection{ProviderID: "openai", ModelID: "test-model", Thinking: "high"}

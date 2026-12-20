@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vitaliipsl/crappy/internal/config"
-
 	adkagent "github.com/vitaliiPsl/crappy-adk/agent"
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
@@ -62,16 +60,18 @@ func TestContextInspectsEffectiveInputsWithoutExecution(t *testing.T) {
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, agent.NewExecutor(agents)))
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := NewLocal(config.Config{}, h, storage, agents, fixedEstimator(23), nil, nil)
-	if _, err := app.Context(ctx, ""); !errors.Is(err, harness.ErrSessionRequired) {
+	sessions := NewSessions(h, storage.SessionStore())
+	inspector := NewContextInspector(h, storage.EntryStore(), agents, fixedEstimator(23))
+
+	if _, err := inspector.Get(ctx, ""); !errors.Is(err, harness.ErrSessionRequired) {
 		t.Fatalf("Context without a session: %v", err)
 	}
 
-	if sessions, err := app.ListSessions(ctx); err != nil || len(sessions) != 0 {
-		t.Fatalf("inspection created a session: %v, %v", sessions, err)
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("inspection created a session: %v, %v", records, err)
 	}
 
-	created, err := app.CreateSession(ctx, "")
+	created, err := sessions.Create(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestContextInspectsEffectiveInputsWithoutExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := app.Context(ctx, opened.ID())
+	report, err := inspector.Get(ctx, opened.ID())
 	if err != nil {
 		t.Fatal(err)
 	}

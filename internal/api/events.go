@@ -23,7 +23,7 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(h.lifetime, cancel)
 	defer stop()
 
-	subscription, err := h.service.Subscribe(ctx, r.PathValue("session"), after)
+	subscription, err := h.services.Sessions.Subscribe(ctx, r.PathValue("session"), after)
 	if err != nil {
 		writeError(w, err)
 

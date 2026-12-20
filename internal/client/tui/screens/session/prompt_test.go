@@ -11,13 +11,12 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
-	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 func TestPromptAnswerUsesResponseEndpointAndPreservesDraft(t *testing.T) {
 	app := &promptService{}
 
-	screen := New(t.Context(), app, "session")
+	screen := New(t.Context(), Services{Respond: app.Respond, Executions: app}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -50,7 +49,7 @@ func TestPromptAnswerUsesResponseEndpointAndPreservesDraft(t *testing.T) {
 func TestPromptReplayAndExecutionInterruption(t *testing.T) {
 	request := interaction.Request{ID: "request", ExecutionID: "execution", Question: interaction.Question{Text: "Which deadline?"}}
 
-	screen := New(t.Context(), nil, "session")
+	screen := New(t.Context(), Services{}, "session")
 	defer screen.Close()
 
 	screen.applyEvent(executionEvent(t, interaction.RequestedEntryType, request.ExecutionID, request))
@@ -73,7 +72,7 @@ func TestPromptReplayAndExecutionInterruption(t *testing.T) {
 func TestHidingPromptDoesNotCancelWork(t *testing.T) {
 	app := &promptService{}
 
-	screen := New(t.Context(), app, "session")
+	screen := New(t.Context(), Services{Respond: app.Respond, Executions: app}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -105,7 +104,7 @@ func TestHidingPromptDoesNotCancelWork(t *testing.T) {
 
 func TestPromptFitsSmallWindowsInEachMode(t *testing.T) {
 	for _, size := range [][2]int{{40, 12}, {80, 24}, {120, 32}} {
-		screen := New(t.Context(), nil, "session")
+		screen := New(t.Context(), Services{}, "session")
 		defer screen.Close()
 
 		screen.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
@@ -132,7 +131,7 @@ func TestPromptFitsSmallWindowsInEachMode(t *testing.T) {
 }
 
 type promptService struct {
-	service.Service
+	Executions
 	sessionID          string
 	requestID          string
 	answer             interaction.Answer

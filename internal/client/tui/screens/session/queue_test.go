@@ -18,14 +18,12 @@ import (
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
-	"github.com/vitaliipsl/crappy/harness/token"
-	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
 
 func TestQueueTracksSelectionAndKeepsCancelledRequestsOutOfTranscript(t *testing.T) {
-	screen := New(context.Background(), nil, "session")
+	screen := New(context.Background(), Services{}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -67,7 +65,7 @@ func TestQueueTracksSelectionAndKeepsCancelledRequestsOutOfTranscript(t *testing
 }
 
 func TestQueuePreservesDraftAndEscapeReturnsToComposer(t *testing.T) {
-	screen := New(context.Background(), nil, "session")
+	screen := New(context.Background(), Services{}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -85,7 +83,7 @@ func TestQueuePreservesDraftAndEscapeReturnsToComposer(t *testing.T) {
 }
 
 func TestRestoredQueueWithoutInterruptedWorkOffersResume(t *testing.T) {
-	screen := New(context.Background(), nil, "session")
+	screen := New(context.Background(), Services{}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -104,7 +102,7 @@ func TestRestoredQueueWithoutInterruptedWorkOffersResume(t *testing.T) {
 }
 
 func TestAdmissionPreservesNewerDraftAndAllowsRetryAfterFailure(t *testing.T) {
-	screen := New(context.Background(), nil, "session")
+	screen := New(context.Background(), Services{}, "session")
 	defer screen.Close()
 
 	screen.composer.Focus()
@@ -147,7 +145,7 @@ func TestAdmissionPreservesNewerDraftAndAllowsRetryAfterFailure(t *testing.T) {
 func TestQueueViewFitsWindowAndKeepsSelectedRequestVisible(t *testing.T) {
 	for _, size := range [][2]int{{40, 16}, {80, 20}, {120, 30}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
-			screen := New(context.Background(), nil, "session")
+			screen := New(context.Background(), Services{}, "session")
 			defer screen.Close()
 
 			screen.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
@@ -258,9 +256,10 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 	)))
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	app := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
+	executions := service.NewExecutions(h)
 
-	screen := New(ctx, app, opened.ID())
+	screen := New(ctx, Services{Sessions: sessions, Executions: executions}, opened.ID())
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -316,7 +315,7 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 		t.Fatal("cancelled executions remain pending")
 	}
 
-	if status, err := app.GetExecutionStatus(ctx, opened.ID(), "second"); err != nil || status != execution.Cancelled {
+	if status, err := executions.Get(ctx, opened.ID(), "second"); err != nil || status != execution.Cancelled {
 		t.Fatalf("queued cancellation was not persisted: %s, %v", status, err)
 	}
 

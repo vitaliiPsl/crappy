@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 var errCurrentSession = errors.New("current session cannot be deleted")
@@ -17,11 +16,16 @@ const (
 	nextSession     = 1
 )
 
+type Sessions interface {
+	List(context.Context) ([]state.Record, error)
+	Delete(context.Context, string) error
+}
+
 type Model struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	service service.Service
+	store Sessions
 
 	currentID string
 	sessions  []state.Record
@@ -37,13 +41,13 @@ type Model struct {
 	height int
 }
 
-func New(ctx context.Context, app service.Service, currentID string) *Model {
+func New(ctx context.Context, store Sessions, currentID string) *Model {
 	ctx, cancel := context.WithCancel(ctx)
 
 	return &Model{
 		ctx:       ctx,
 		cancel:    cancel,
-		service:   app,
+		store:     store,
 		currentID: currentID,
 		loading:   true,
 	}

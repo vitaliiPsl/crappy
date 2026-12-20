@@ -14,13 +14,19 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 const prompt = "> "
 
+type Sessions interface {
+	Create(context.Context, string) (state.Record, error)
+	Get(context.Context, string) (state.Record, error)
+	Execute(context.Context, string, ...kit.Content) (string, error)
+	Subscribe(context.Context, string, uint64) (event.Subscription, error)
+}
+
 type Client struct {
-	service   service.Service
+	sessions  Sessions
 	sessionID string
 	input     io.Reader
 	output    io.Writer
@@ -32,13 +38,13 @@ type input struct {
 }
 
 func New(
-	app service.Service,
+	sessions Sessions,
 	sessionID string,
 	input io.Reader,
 	output io.Writer,
 ) *Client {
 	return &Client{
-		service:   app,
+		sessions:  sessions,
 		sessionID: sessionID,
 		input:     input,
 		output:    output,
@@ -52,16 +58,16 @@ func (c *Client) Run(ctx context.Context) error {
 	)
 
 	if c.sessionID == "" {
-		opened, err = c.service.CreateSession(ctx, "")
+		opened, err = c.sessions.Create(ctx, "")
 	} else {
-		opened, err = c.service.GetSession(ctx, c.sessionID)
+		opened, err = c.sessions.Get(ctx, c.sessionID)
 	}
 
 	if err != nil {
 		return fmt.Errorf("open session: %w", err)
 	}
 
-	subscription, err := c.service.Subscribe(ctx, opened.ID, 0)
+	subscription, err := c.sessions.Subscribe(ctx, opened.ID, 0)
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
@@ -112,7 +118,7 @@ func (c *Client) Run(ctx context.Context) error {
 				continue
 			}
 
-			submitted, err := c.service.Execute(ctx, opened.ID, kit.NewTextContent(text))
+			submitted, err := c.sessions.Execute(ctx, opened.ID, kit.NewTextContent(text))
 			if err != nil {
 				return fmt.Errorf("execute: %w", err)
 			}

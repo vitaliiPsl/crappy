@@ -1,6 +1,10 @@
 package service
 
-import "context"
+import (
+	"context"
+
+	"github.com/vitaliipsl/crappy/internal/config"
+)
 
 type ModelSelection struct {
 	ProviderID string `json:"provider_id"`
@@ -8,10 +12,18 @@ type ModelSelection struct {
 	Thinking   string `json:"thinking,omitempty"`
 }
 
-func (s *Local) GetModel(context.Context) (ModelSelection, error) {
-	return ModelSelection{
-		ProviderID: s.config.ProviderID,
-		ModelID:    s.config.ModelID,
-		Thinking:   s.config.Generation.Thinking,
-	}, nil
+type Model struct {
+	selection ModelSelection
+}
+
+func NewModel(cfg config.Config) *Model {
+	return &Model{selection: ModelSelection{
+		ProviderID: cfg.ProviderID,
+		ModelID:    cfg.ModelID,
+		Thinking:   cfg.Generation.Thinking,
+	}}
+}
+
+func (s *Model) Get(context.Context) (ModelSelection, error) {
+	return s.selection, nil
 }

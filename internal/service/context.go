@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 
-	"github.com/vitaliiPsl/crappy-adk/kit"
-
+	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
+	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/token"
+
+	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
 type ContextReport struct {
@@ -62,8 +64,24 @@ type ContextTool struct {
 	Tokens int `json:"tokens"`
 }
 
-// Context inspects a fresh agent with its initial tool selection.
-func (s *Local) Context(ctx context.Context, sessionID string) (ContextReport, error) {
+type ContextInspector struct {
+	harness   *harness.Harness
+	entries   entry.Store
+	agents    *agent.Factory
+	estimator token.Estimator
+}
+
+func NewContextInspector(h *harness.Harness, entries entry.Store, agents *agent.Factory, estimator token.Estimator) *ContextInspector {
+	return &ContextInspector{
+		harness:   h,
+		entries:   entries,
+		agents:    agents,
+		estimator: estimator,
+	}
+}
+
+// Get inspects a fresh agent with its initial tool selection.
+func (s *ContextInspector) Get(ctx context.Context, sessionID string) (ContextReport, error) {
 	opened, err := s.harness.Session(ctx, sessionID)
 	if err != nil {
 		return ContextReport{}, err

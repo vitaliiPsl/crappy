@@ -15,8 +15,6 @@ import (
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
 	"github.com/vitaliipsl/crappy/harness/execution"
-	"github.com/vitaliipsl/crappy/harness/token"
-	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
@@ -69,7 +67,7 @@ func TestUsageRebuildsFromJournal(t *testing.T) {
 	}
 
 	for range 2 {
-		screen := New(ctx, service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil), opened.ID())
+		screen := New(ctx, Services{Sessions: service.NewSessions(h, storage.SessionStore())}, opened.ID())
 		_, next := screen.Update(screen.subscribe()())
 
 		for range records {
@@ -112,7 +110,7 @@ func TestJournalReplayPreservesCompletedResumedResponse(t *testing.T) {
 	}
 
 	for range 2 {
-		screen := New(context.Background(), nil, "session")
+		screen := New(context.Background(), Services{}, "session")
 		screen.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 
 		for _, record := range records {
@@ -136,7 +134,7 @@ func TestJournalReplayPreservesCompletedResumedResponse(t *testing.T) {
 func TestJournalReplayShowsTruncatedResponse(t *testing.T) {
 	t.Parallel()
 
-	screen := New(t.Context(), nil, "session")
+	screen := New(t.Context(), Services{}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 120, Height: 30})

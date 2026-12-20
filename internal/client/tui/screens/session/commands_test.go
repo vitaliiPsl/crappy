@@ -19,7 +19,6 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
-	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
@@ -39,13 +38,14 @@ func TestLoadModelReadsAssistantSelection(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := service.NewLocal(config.Config{
+	model := service.NewModel(config.Config{
 		ProviderID: "provider",
 		ModelID:    "selected-model",
 		Generation: config.Generation{Thinking: "high"},
-	}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	})
+	sessions := service.NewSessions(h, storage.SessionStore())
 
-	screen := New(ctx, app, "")
+	screen := New(ctx, Services{Sessions: sessions, GetModel: model.Get}, "")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
@@ -61,7 +61,7 @@ func TestLoadModelReadsAssistantSelection(t *testing.T) {
 		t.Fatalf("header omitted assistant model selection: %q", header)
 	}
 
-	if records, err := app.ListSessions(ctx); err != nil || len(records) != 0 {
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
 		t.Fatalf("initializing the screen created sessions: %+v, %v", records, err)
 	}
 }
@@ -79,9 +79,9 @@ func TestLoadWorkdirReadsSessionState(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })
 
-	app := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
 
-	screen := New(ctx, app, "")
+	screen := New(ctx, Services{Sessions: sessions}, "")
 	defer screen.Close()
 
 	directory, err := os.Getwd()
@@ -95,13 +95,13 @@ func TestLoadWorkdirReadsSessionState(t *testing.T) {
 		t.Fatalf("draft workdir = %q, want %q", screen.workdir, directory)
 	}
 
-	if records, err := app.ListSessions(ctx); err != nil || len(records) != 0 {
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
 		t.Fatalf("draft lookup created a session: %+v, %v", records, err)
 	}
 
 	directory = t.TempDir()
 
-	created, err := app.CreateSession(ctx, directory)
+	created, err := sessions.Create(ctx, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,10 @@ func TestExecuteReportsTerminalPersistenceFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			screen := New(ctx, service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil), opened.ID())
+			sessions := service.NewSessions(h, storage.SessionStore())
+			executions := service.NewExecutions(h)
+
+			screen := New(ctx, Services{Sessions: sessions, Executions: executions}, opened.ID())
 			defer screen.Close()
 
 			screen.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
@@ -197,7 +200,7 @@ func TestExecuteReportsTerminalPersistenceFailure(t *testing.T) {
 				t.Fatalf("terminal error = %v, want %v", screen.terminalErr, failure)
 			}
 
-			if _, err := screen.service.GetExecutionStatus(ctx, opened.ID(), accepted.executionID); !errors.Is(err, failure) {
+			if _, err := executions.Get(ctx, opened.ID(), accepted.executionID); !errors.Is(err, failure) {
 				t.Fatalf("lookup lost terminal persistence failure: %v", err)
 			}
 
@@ -245,7 +248,10 @@ func TestWaitForExecutionStopsWhenScreenCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	screen := New(ctx, service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil), opened.ID())
+	sessions := service.NewSessions(h, storage.SessionStore())
+	executions := service.NewExecutions(h)
+
+	screen := New(ctx, Services{Sessions: sessions, Executions: executions}, opened.ID())
 	defer screen.Close()
 
 	accepted := screen.execute(kit.NewUserMessage(kit.NewTextContent("hello")))().(executeResultMsg)
@@ -261,7 +267,7 @@ func TestWaitForExecutionStopsWhenScreenCloses(t *testing.T) {
 		t.Fatalf("detaching reported an execution failure: %v", screen.terminalErr)
 	}
 
-	status, err := screen.service.GetExecutionStatus(ctx, opened.ID(), accepted.executionID)
+	status, err := executions.Get(ctx, opened.ID(), accepted.executionID)
 	if err != nil || status != execution.Running {
 		t.Fatalf("detaching changed execution status: %q, %v", status, err)
 	}
@@ -276,7 +282,7 @@ func TestFirstSubmitCreatesSession(t *testing.T) {
 	h := harness.New(storage)
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	screen := New(context.Background(), service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil), "")
+	screen := New(t.Context(), Services{Sessions: service.NewSessions(h, storage.SessionStore())}, "")
 	defer screen.Close()
 
 	created := screen.submit("fix the compaction")().(createdMsg)
@@ -350,9 +356,10 @@ func TestSteeringShortcutDeliversToRunningExecution(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	app := service.NewLocal(config.Config{}, h, storage, nil, token.NewCharacterEstimator(), nil, nil)
+	sessions := service.NewSessions(h, storage.SessionStore())
+	executions := service.NewExecutions(h)
 
-	screen := New(ctx, app, opened.ID())
+	screen := New(ctx, Services{Sessions: sessions, Executions: executions}, opened.ID())
 	defer screen.Close()
 
 	screen.applyExecution(execution.Record{ID: active.ID(), Executor: agent.ExecutorName, Status: execution.Running})
