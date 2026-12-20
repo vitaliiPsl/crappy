@@ -25,8 +25,7 @@ func TestManagerProcess(t *testing.T) {
 
 	root := os.Getenv("CRAPPY_TEST_ROOT")
 	if role == "client" {
-		client := api.NewClient(filepath.Join(root, "runtime", "socket"), root)
-		defer client.Close()
+		client := connectClient(t, filepath.Join(root, "runtime", "socket"), api.WithDirectory(root))
 
 		id, err := client.Sessions.Execute(t.Context(), os.Getenv("CRAPPY_TEST_SESSION"), kit.NewTextContent("wait"))
 		if err != nil {
@@ -110,8 +109,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatalf("detached health=%+v, %v", health, err)
 	}
 
-	client := api.NewClient(manager.SocketPath(), root)
-	defer client.Close()
+	client := connectClient(t, manager.SocketPath(), api.WithDirectory(root))
 
 	session, err := client.Sessions.Create(ctx, "")
 	if err != nil {
@@ -171,8 +169,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client = api.NewClient(manager.SocketPath(), root)
-	defer client.Close()
+	client = connectClient(t, manager.SocketPath(), api.WithDirectory(root))
 
 	for id, want := range map[string]execution.Status{interrupted: execution.Interrupted, queued: execution.Queued} {
 		if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != want {
@@ -249,8 +246,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client = api.NewClient(manager.SocketPath(), root)
-	defer client.Close()
+	client = connectClient(t, manager.SocketPath(), api.WithDirectory(root))
 
 	if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != execution.Interrupted {
 		t.Fatalf("after crash=%s, %v", status, err)

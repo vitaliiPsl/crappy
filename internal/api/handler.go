@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"os"
 
 	"github.com/vitaliipsl/crappy/internal/service"
 )
@@ -48,6 +47,7 @@ func (h *Handler) registerRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("POST /stop", h.stop)
+	mux.HandleFunc("GET /connect", h.connect)
 
 	mux.HandleFunc("POST /sessions", h.createSession)
 	mux.HandleFunc("GET /sessions/{session}", h.getSession)
@@ -56,11 +56,13 @@ func (h *Handler) registerRoutes() *http.ServeMux {
 
 	mux.HandleFunc("POST /sessions/{session}/execute", h.execute)
 	mux.HandleFunc("POST /sessions/{session}/steer", h.steer)
-	mux.HandleFunc("POST /sessions/{session}/executions/{execution}/cancel", h.cancelExecution)
 	mux.HandleFunc("POST /sessions/{session}/resume", h.resume)
 	mux.HandleFunc("POST /sessions/{session}/compact", h.compact)
+	mux.HandleFunc("GET /sessions/{session}/events", h.sessionEvents)
+
 	mux.HandleFunc("GET /sessions/{session}/executions/{execution}", h.executionStatus)
 	mux.HandleFunc("GET /sessions/{session}/executions/{execution}/wait", h.waitExecution)
+	mux.HandleFunc("POST /sessions/{session}/executions/{execution}/cancel", h.cancelExecution)
 
 	mux.HandleFunc("GET /sessions/{session}/prompts", h.pendingPrompts)
 	mux.HandleFunc("POST /sessions/{session}/prompts/{prompt}/respond", h.respond)
@@ -73,24 +75,8 @@ func (h *Handler) registerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /sessions/{session}/context", h.context)
 	mux.HandleFunc("GET /sessions/{session}/usage", h.usage)
 
-	mux.HandleFunc("GET /sessions/{session}/events", h.events)
-
 	mux.HandleFunc("GET /model", h.model)
 	mux.HandleFunc("GET /mcp/servers", h.listMCPServers)
 
 	return mux
-}
-
-func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
-	writeResponse(w, Health{PID: os.Getpid()}, nil)
-}
-
-func (h *Handler) stop(w http.ResponseWriter, _ *http.Request) {
-	w.WriteHeader(http.StatusNoContent)
-
-	if err := http.NewResponseController(w).Flush(); err != nil {
-		return
-	}
-
-	h.requestStop()
 }

@@ -17,6 +17,7 @@ import (
 
 type SessionsClient struct {
 	*transport
+	stream    *Subscription
 	directory string
 }
 
@@ -90,12 +91,18 @@ func (c *SessionsClient) Subscribe(ctx context.Context, id string, after uint64)
 		return nil, harness.ErrSessionRequired
 	}
 
-	response, err := c.request(ctx, "GET", "/sessions/"+url.PathEscape(id)+"/events?after="+strconv.FormatUint(after, 10), nil)
+	path := "/sessions/" + url.PathEscape(id) + "/events?after=" + strconv.FormatUint(after, 10)
+
+	response, err := c.request(ctx, "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	return NewSubscription(ctx, response.Body), nil
+	subscription := NewSubscription(ctx, response.Body)
+	stop := context.AfterFunc(c.stream.ctx, func() { subscription.finish(c.stream.Err()) })
+	context.AfterFunc(subscription.ctx, func() { stop() })
+
+	return subscription, nil
 }
 
 func (h *Handler) createSession(w http.ResponseWriter, r *http.Request) {

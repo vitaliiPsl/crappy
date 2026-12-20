@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
-	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 
@@ -43,6 +47,7 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
 	app := service.Services{
+		Clients:      clients.NewRegistry(),
 		Sessions:     service.NewSessions(h, store.SessionStore()),
 		Executions:   service.NewExecutions(h),
 		Interactions: service.NewInteractions(h),
@@ -51,22 +56,30 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	handler := NewHandler(app, func() {})
 	defer handler.Close()
 
-	client := NewClient("unused", t.TempDir())
-	defer client.Close()
+	socket := filepath.Join("/tmp", "crappy-"+uuid.NewString())
 
-	client.http.Transport = &handlerTransport{handler: handler}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := &http.Server{Handler: handler}
+	defer func() { _ = server.Close() }()
+
+	go func() { _ = server.Serve(listener) }()
+
+	client, err := Connect(ctx, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
 
 	opened, err := client.Sessions.Create(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	subscription, err := h.Session(ctx, opened.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	events, err := subscription.Subscribe(ctx, 0)
+	events, err := client.Sessions.Subscribe(ctx, opened.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,15 +134,4 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	if pending, err := client.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 0 {
 		t.Fatalf("resolved pending = %+v, %v", pending, err)
 	}
-}
-
-type handlerTransport struct {
-	handler http.Handler
-}
-
-func (h *handlerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	recorder := httptest.NewRecorder()
-	h.handler.ServeHTTP(recorder, request)
-
-	return recorder.Result(), nil
 }

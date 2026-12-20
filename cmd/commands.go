@@ -87,7 +87,14 @@ func openTerminal(ctx context.Context, manager *daemon.Manager, output io.Writer
 		return err
 	}
 
-	client := api.NewClient(manager.SocketPath(), directory)
+	client, err := api.Connect(ctx, manager.SocketPath(),
+		api.WithScope(api.SubscribedSessions),
+		api.WithDirectory(directory),
+	)
+	if err != nil {
+		return err
+	}
+
 	defer client.Close()
 
 	if err := tui.Run(ctx, client, directory); err != nil {

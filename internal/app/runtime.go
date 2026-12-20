@@ -13,6 +13,7 @@ import (
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
 	"github.com/vitaliipsl/crappy/harness/token"
 	"github.com/vitaliipsl/crappy/internal/background"
+	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/instructions"
 	"github.com/vitaliipsl/crappy/internal/mcp"
@@ -98,8 +99,8 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		harness.WithExecutor(compactionexec.ExecutorName, compactionexec.New(compactor)),
 	)
 
-	sheduleWorker := schedule.NewWorker(schedulesManager, schedule.NewExecutionDispatcher(runtime), settings.Scheduling.PollInterval)
-	sheduleWorker.Start()
+	scheduleWorker := schedule.NewWorker(schedulesManager, schedule.NewExecutionDispatcher(runtime), settings.Scheduling.PollInterval)
+	scheduleWorker.Start()
 
 	jobWorker := background.NewWorker(jobsManager, background.NewExecutionDispatcher(runtime))
 	jobWorker.Start()
@@ -111,6 +112,7 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 
 	return &Runtime{
 		services: service.Services{
+			Clients:      clients.NewRegistry(),
 			Sessions:     sessions,
 			Executions:   service.NewExecutions(runtime),
 			Interactions: service.NewInteractions(runtime),
@@ -121,7 +123,7 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 			MCP:          service.NewMCP(mcpManager),
 		},
 		harness:   runtime,
-		scheduler: sheduleWorker,
+		scheduler: scheduleWorker,
 		jobs:      jobWorker,
 		mcp:       mcpWorker,
 	}, nil

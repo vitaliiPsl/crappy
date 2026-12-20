@@ -10,35 +10,34 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 )
 
-type Subscription struct {
-	events chan event.Event
-	done   chan struct{}
-	cancel context.CancelFunc
-	body   io.ReadCloser
-	err    atomic.Pointer[subscriptionError]
+type subscriptionResult struct {
+	err error
 }
 
-type subscriptionError struct {
-	err error
+type Subscription struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	body   io.ReadCloser
+
+	events chan event.Event
+	done   chan struct{}
+	result atomic.Pointer[subscriptionResult]
 }
 
 func NewSubscription(ctx context.Context, body io.ReadCloser) *Subscription {
 	ctx, cancel := context.WithCancel(ctx)
 
 	s := &Subscription{
-		events: make(chan event.Event),
-		done:   make(chan struct{}),
+		ctx:    ctx,
 		cancel: cancel,
 		body:   body,
+		events: make(chan event.Event),
+		done:   make(chan struct{}),
 	}
-	go s.read(ctx)
+
+	go s.run()
 
 	return s
-}
-
-func (s *Subscription) Close() {
-	s.cancel()
-	_ = s.body.Close()
 }
 
 func (s *Subscription) Events() <-chan event.Event {
@@ -50,45 +49,59 @@ func (s *Subscription) Done() <-chan struct{} {
 }
 
 func (s *Subscription) Err() error {
-	if value := s.err.Load(); value != nil {
+	if value := s.result.Load(); value != nil {
 		return value.err
 	}
 
 	return nil
 }
 
-func (s *Subscription) read(ctx context.Context) {
-	defer close(s.done)
-	defer close(s.events)
-	defer s.Close()
+func (s *Subscription) Close() {
+	s.finish(nil)
+}
+
+func (s *Subscription) run() {
+	err := s.read()
+	s.finish(err)
+
+	close(s.events)
+	close(s.done)
+}
+
+func (s *Subscription) read() error {
+	stop := context.AfterFunc(s.ctx, s.Close)
+	defer stop()
 
 	decoder := json.NewDecoder(s.body)
 	for {
 		var record streamRecord
 		if err := decoder.Decode(&record); err != nil {
-			if ctx.Err() == nil {
-				s.err.Store(&subscriptionError{fmt.Errorf("assistant event stream disconnected: %w", err)})
+			if s.ctx.Err() != nil {
+				return nil
 			}
 
-			return
+			return fmt.Errorf("assistant event stream disconnected: %w", err)
 		}
 
 		if record.Error != nil {
-			s.err.Store(&subscriptionError{record.Error})
-
-			return
+			return record.Error
 		}
 
 		if record.Event == nil {
-			s.err.Store(&subscriptionError{fmt.Errorf("assistant event stream omitted event")})
-
-			return
+			return fmt.Errorf("assistant event stream omitted event")
 		}
 
 		select {
 		case s.events <- *record.Event:
-		case <-ctx.Done():
-			return
+		case <-s.ctx.Done():
+			return nil
 		}
+	}
+}
+
+func (s *Subscription) finish(err error) {
+	if s.result.CompareAndSwap(nil, &subscriptionResult{err}) {
+		s.cancel()
+		_ = s.body.Close()
 	}
 }

@@ -8,8 +8,27 @@ import (
 	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/harness/session"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/schedule"
 )
+
+const clientIDHeader = "Client-ID"
+
+var serviceErrors = map[string]error{
+	"invalid_scope":           clients.ErrInvalidScope,
+	"client_disconnected":     clients.ErrDisconnected,
+	"prompt_not_found":        interaction.ErrNotFound,
+	"prompts_closed":          interaction.ErrClosed,
+	"schedule_not_found":      schedule.ErrNotFound,
+	"schedule_not_pending":    schedule.ErrNotPending,
+	"invalid_schedule":        schedule.ErrInvalid,
+	"session_required":        harness.ErrSessionRequired,
+	"session_not_found":       state.ErrNotFound,
+	"execution_not_active":    session.ErrExecutionNotActive,
+	"execution_not_resumable": session.ErrExecutionNotResumable,
+	"subscription_closed":     event.ErrClosed,
+	"subscription_lagged":     event.ErrSubscriptionLagged,
+}
 
 type Health struct {
 	PID int `json:"pid"`
@@ -24,18 +43,9 @@ type ResponseError struct {
 	Message string `json:"message"`
 }
 
-var serviceErrors = map[string]error{
-	"prompt_not_found":        interaction.ErrNotFound,
-	"prompts_closed":          interaction.ErrClosed,
-	"schedule_not_found":      schedule.ErrNotFound,
-	"schedule_not_pending":    schedule.ErrNotPending,
-	"invalid_schedule":        schedule.ErrInvalid,
-	"session_required":        harness.ErrSessionRequired,
-	"session_not_found":       state.ErrNotFound,
-	"execution_not_active":    session.ErrExecutionNotActive,
-	"execution_not_resumable": session.ErrExecutionNotResumable,
-	"subscription_closed":     event.ErrClosed,
-	"subscription_lagged":     event.ErrSubscriptionLagged,
+type streamRecord struct {
+	Event *event.Event   `json:"event,omitempty"`
+	Error *ResponseError `json:"error,omitempty"`
 }
 
 func (e *ResponseError) Error() string {
@@ -61,9 +71,4 @@ func responseError(err error) *ResponseError {
 	}
 
 	return response
-}
-
-type streamRecord struct {
-	Event *event.Event   `json:"event,omitempty"`
-	Error *ResponseError `json:"error,omitempty"`
 }

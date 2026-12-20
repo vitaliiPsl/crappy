@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -9,7 +8,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 )
 
-func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) sessionEvents(w http.ResponseWriter, r *http.Request) {
 	after, err := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 	if err != nil {
 		writeError(w, &ResponseError{Code: "invalid_request", Message: "after must be an unsigned entry ID"})
@@ -17,13 +16,9 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	sessionID := r.PathValue("session")
 
-	stop := context.AfterFunc(h.lifetime, cancel)
-	defer stop()
-
-	subscription, err := h.services.Sessions.Subscribe(ctx, r.PathValue("session"), after)
+	subscription, err := h.services.Sessions.Subscribe(r.Context(), sessionID, after)
 	if err != nil {
 		writeError(w, err)
 
@@ -31,10 +26,20 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 	}
 	defer subscription.Close()
 
-	writeEvents(ctx, w, subscription)
+	if clientID := r.Header.Get(clientIDHeader); clientID != "" {
+		detach, err := h.services.Clients.Attach(clientID, sessionID)
+		if err != nil {
+			writeError(w, err)
+
+			return
+		}
+		defer detach()
+	}
+
+	h.writeEvents(w, r, subscription)
 }
 
-func writeEvents(ctx context.Context, w http.ResponseWriter, subscription event.Subscription) {
+func (h *Handler) writeEvents(w http.ResponseWriter, r *http.Request, subscription event.Subscription) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 
 	control := http.NewResponseController(w)
@@ -45,7 +50,9 @@ func writeEvents(ctx context.Context, w http.ResponseWriter, subscription event.
 	encoder := json.NewEncoder(w)
 	for {
 		select {
-		case <-ctx.Done():
+		case <-h.lifetime.Done():
+			return
+		case <-r.Context().Done():
 			return
 		case value, ok := <-subscription.Events():
 			if !ok {

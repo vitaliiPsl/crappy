@@ -1,25 +1,37 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/url"
-	"time"
+	"os"
 
-	"github.com/vitaliipsl/crappy/harness"
+	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/internal/clients"
 )
 
-type transport struct {
-	http *http.Client
+const (
+	AllSessions        = clients.AllSessions
+	SubscribedSessions = clients.SubscribedSessions
+)
+
+type connectOptions struct {
+	scope     clients.Scope
+	directory string
+}
+
+type Option func(*connectOptions)
+
+func WithScope(scope clients.Scope) Option {
+	return func(o *connectOptions) { o.scope = scope }
+}
+
+func WithDirectory(directory string) Option {
+	return func(o *connectOptions) { o.directory = directory }
 }
 
 type Client struct {
-	*transport
+	transport *transport
+	stream    *Subscription
 
 	Sessions     *SessionsClient
 	Executions   *ExecutionsClient
@@ -31,19 +43,34 @@ type Client struct {
 	MCP          *MCPClient
 }
 
-func NewClient(socketPath, directory string) *Client {
-	httpTransport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
-		},
-		IdleConnTimeout: 90 * time.Second,
+func Connect(ctx context.Context, socketPath string, options ...Option) (*Client, error) {
+	config := connectOptions{scope: AllSessions}
+	for _, option := range options {
+		option(&config)
 	}
 
-	conn := &transport{http: &http.Client{Transport: httpTransport}}
+	if config.directory == "" {
+		directory, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+
+		config.directory = directory
+	}
+
+	conn := newTransport(socketPath)
+
+	stream, err := conn.connect(ctx, config.scope)
+	if err != nil {
+		conn.close()
+
+		return nil, fmt.Errorf("connect to assistant: %w", err)
+	}
 
 	return &Client{
 		transport:    conn,
-		Sessions:     &SessionsClient{transport: conn, directory: directory},
+		stream:       stream,
+		Sessions:     &SessionsClient{transport: conn, directory: config.directory, stream: stream},
 		Executions:   &ExecutionsClient{transport: conn},
 		Interactions: &InteractionsClient{transport: conn},
 		Schedules:    &SchedulesClient{transport: conn},
@@ -51,84 +78,18 @@ func NewClient(socketPath, directory string) *Client {
 		Usage:        &UsageClient{transport: conn},
 		Model:        &ModelClient{transport: conn},
 		MCP:          &MCPClient{transport: conn},
-	}
+	}, nil
+}
+
+func (c *Client) Events() <-chan event.Event {
+	return c.stream.Events()
+}
+
+func (c *Client) Err() error {
+	return c.stream.Err()
 }
 
 func (c *Client) Close() {
-	c.http.CloseIdleConnections()
-}
-
-func (c *Client) Health(ctx context.Context) (Health, error) {
-	var value Health
-
-	err := c.call(ctx, "GET", "/health", nil, &value)
-
-	return value, err
-}
-
-func (c *Client) Stop(ctx context.Context) error {
-	return c.call(ctx, "POST", "/stop", nil, nil)
-}
-
-func (c *transport) session(ctx context.Context, id, method, suffix string, input, output any) error {
-	if id == "" {
-		return harness.ErrSessionRequired
-	}
-
-	return c.call(ctx, method, "/sessions/"+url.PathEscape(id)+suffix, input, output)
-}
-
-func (c *transport) call(ctx context.Context, method, path string, input, output any) error {
-	response, err := c.request(ctx, method, path, input)
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = response.Body.Close() }()
-
-	if output == nil {
-		_, err = io.Copy(io.Discard, response.Body)
-
-		return err
-	}
-
-	return json.NewDecoder(response.Body).Decode(output)
-}
-
-func (c *transport) request(ctx context.Context, method, path string, input any) (*http.Response, error) {
-	var body io.Reader
-	if input != nil {
-		data, err := json.Marshal(input)
-		if err != nil {
-			return nil, err
-		}
-
-		body = bytes.NewReader(data)
-	}
-
-	request, err := http.NewRequestWithContext(ctx, method, "http://crappy"+path, body)
-	if err != nil {
-		return nil, err
-	}
-
-	if input != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-
-	response, err := c.http.Do(request)
-	if err != nil {
-		return nil, err
-	}
-
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return response, nil
-	}
-	defer func() { _ = response.Body.Close() }()
-
-	var remote ResponseError
-	if json.NewDecoder(response.Body).Decode(&remote) == nil && remote.Message != "" {
-		return nil, &remote
-	}
-
-	return nil, fmt.Errorf("assistant returned %s", response.Status)
+	c.stream.Close()
+	c.transport.close()
 }

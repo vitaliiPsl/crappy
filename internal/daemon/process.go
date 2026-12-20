@@ -46,10 +46,7 @@ func (m *Manager) Status(ctx context.Context) (api.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
 
-	client := api.NewClient(m.SocketPath(), "")
-	defer client.Close()
-
-	value, err := client.Health(ctx)
+	value, err := api.CheckHealth(ctx, m.SocketPath())
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		return api.Health{}, nil
 	}
@@ -91,10 +88,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 		return nil
 	}
 
-	client := api.NewClient(m.SocketPath(), "")
-	defer client.Close()
-
-	if err := client.Stop(ctx); err != nil {
+	if err := api.Stop(ctx, m.SocketPath()); err != nil {
 		return err
 	}
 

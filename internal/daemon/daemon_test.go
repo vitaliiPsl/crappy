@@ -11,9 +11,11 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
+	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/api"
+	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
@@ -23,10 +25,11 @@ import (
 )
 
 type serverFixture struct {
-	client *api.Client
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
+	client   *api.Client
+	registry *clients.Registry
+	cancel   context.CancelFunc
+	done     chan struct{}
+	err      error
 }
 
 func newSocketRoot(t *testing.T) string {
@@ -70,6 +73,7 @@ func newServerFixture(t *testing.T, root string, executor execution.Executor) *s
 
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, executor))
 	app := service.Services{
+		Clients:    clients.NewRegistry(),
 		Sessions:   service.NewSessions(h, storage.SessionStore()),
 		Executions: service.NewExecutions(h),
 		Usage:      service.NewUsage(storage),
@@ -78,9 +82,9 @@ func newServerFixture(t *testing.T, root string, executor execution.Executor) *s
 	ctx, cancel := context.WithCancel(context.Background())
 
 	fixture := &serverFixture{
-		client: api.NewClient(filepath.Join(root, "runtime", "socket"), root),
-		cancel: cancel,
-		done:   make(chan struct{}),
+		registry: app.Clients,
+		cancel:   cancel,
+		done:     make(chan struct{}),
 	}
 	go func() {
 		defer close(fixture.done)
@@ -91,14 +95,32 @@ func newServerFixture(t *testing.T, root string, executor execution.Executor) *s
 	t.Cleanup(func() {
 		cancel()
 		<-fixture.done
-		fixture.client.Close()
 
 		if fixture.err != nil {
 			t.Errorf("server: %v", fixture.err)
 		}
+
+		if connections := fixture.registry.List(); len(connections) != 0 {
+			t.Errorf("connections after shutdown = %+v", connections)
+		}
 	})
 
+	fixture.client = connectClient(t, filepath.Join(root, "runtime", "socket"), api.WithDirectory(root))
+
 	return fixture
+}
+
+func connectClient(t *testing.T, socket string, options ...api.Option) *api.Client {
+	t.Helper()
+
+	client, err := api.Connect(t.Context(), socket, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(client.Close)
+
+	return client
 }
 
 func commitResult(ctx context.Context, params execution.ExecuteParams, text string) error {
@@ -284,8 +306,7 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 	subscription.Close()
 	fixture.client.Close()
 
-	client := api.NewClient(filepath.Join(root, "runtime", "socket"), filepath.Join(root, "other"))
-	defer client.Close()
+	client := connectClient(t, filepath.Join(root, "runtime", "socket"), api.WithDirectory(filepath.Join(root, "other")))
 
 	if status, err := client.Executions.Get(ctx, session.ID, id); err != nil || status != execution.Running {
 		t.Fatalf("after disconnect: %s, %v", status, err)
@@ -350,11 +371,9 @@ func TestDaemonSessionOperationsAndErrors(t *testing.T) {
 		return commitResult(ctx, params, "done")
 	}))
 
-	first := api.NewClient(filepath.Join(root, "runtime", "socket"), filepath.Join(root, "first"))
-	defer first.Close()
+	first := connectClient(t, filepath.Join(root, "runtime", "socket"), api.WithDirectory(filepath.Join(root, "first")))
 
-	second := api.NewClient(filepath.Join(root, "runtime", "socket"), filepath.Join(root, "second"))
-	defer second.Close()
+	second := connectClient(t, filepath.Join(root, "runtime", "socket"), api.WithDirectory(filepath.Join(root, "second")))
 
 	for index, client := range []*api.Client{first, second} {
 		wantDirectory := filepath.Join(root, []string{"first", "second"}[index])
@@ -440,4 +459,77 @@ func TestDaemonReportsLostEventConnection(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+}
+
+func TestDaemonRoutesEventsByConnectionScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	root := newSocketRoot(t)
+	socket := filepath.Join(root, "runtime", "socket")
+	fixture := newServerFixture(t, root, execution.Func(func(context.Context, execution.ExecuteParams) error { return nil }))
+
+	if client, err := api.Connect(ctx, socket, api.WithScope("unknown")); !errors.Is(err, clients.ErrInvalidScope) {
+		t.Fatalf("invalid scope = %v, %v", client, err)
+	}
+
+	terminal := connectClient(t, socket, api.WithScope(api.SubscribedSessions))
+
+	session, err := terminal.Sessions.Create(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	subscription, err := terminal.Sessions.Subscribe(ctx, session.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+
+	if connections := fixture.registry.List(); len(connections) != 2 {
+		t.Fatalf("connections = %+v", connections)
+	}
+
+	fixture.registry.Broadcast(event.Event{Type: "other", SessionID: "other"})
+	fixture.registry.Broadcast(event.Event{Type: "current", SessionID: session.ID})
+	fixture.registry.Broadcast(event.Event{Type: "global"})
+
+	check := func(client *api.Client, types ...string) {
+		t.Helper()
+
+		for _, want := range types {
+			select {
+			case value, ok := <-client.Events():
+				if !ok || value.Type != want {
+					t.Fatalf("got event %+v, want %s, stream error = %v", value, want, client.Err())
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+
+	check(fixture.client, "other", "current", "global")
+	check(terminal, "current", "global")
+
+	terminal.Close()
+
+	select {
+	case <-subscription.Done():
+		if err := subscription.Err(); err != nil {
+			t.Fatalf("closing client failed subscription: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	if _, err := terminal.Sessions.List(ctx); !errors.Is(err, clients.ErrDisconnected) {
+		t.Fatalf("request after disconnect = %v", err)
+	}
+
+	reconnected := connectClient(t, socket, api.WithScope(api.SubscribedSessions))
+
+	fixture.registry.Broadcast(event.Event{Type: "previous", SessionID: session.ID})
+	fixture.registry.Broadcast(event.Event{Type: "connected"})
+	check(reconnected, "connected")
 }

@@ -157,7 +157,11 @@ func TestServeRunsScheduledWorkWithoutConnectedClient(t *testing.T) {
 		}
 	}
 
-	reconnected := api.NewClient(filepath.Join(root, "daemon", "socket"), root)
+	reconnected, err := api.Connect(ctx, filepath.Join(root, "daemon", "socket"), api.WithDirectory(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	defer reconnected.Close()
 
 	scheduledID := waitForModelReply(ctx, t, reconnected, session.ID, "scheduled-complete")
@@ -205,7 +209,7 @@ func TestServeRejectsSharedSessionStorage(t *testing.T) {
 
 	defer func() { _ = instance.Close() }()
 
-	if _, err := client.Health(ctx); err != nil {
+	if _, err := client.Sessions.List(ctx); err != nil {
 		t.Fatalf("existing daemon affected by second startup: %v", err)
 	}
 }
@@ -251,27 +255,20 @@ func newServeFixture(ctx context.Context, t *testing.T, handler http.Handler) (s
 		}
 	})
 
-	client := api.NewClient(filepath.Join(directory, "socket"), root)
-	t.Cleanup(client.Close)
-
 	for {
-		probe, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_, err := client.Health(probe)
-
-		cancel()
-
+		client, err := api.Connect(ctx, filepath.Join(directory, "socket"), api.WithDirectory(root))
 		if err == nil {
-			break
+			t.Cleanup(client.Close)
+
+			return root, client
 		}
 
 		select {
 		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+			t.Fatal(err)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-
-	return root, client
 }
 
 func waitForModelReply(ctx context.Context, t *testing.T, client *api.Client, sessionID, reply string) string {
