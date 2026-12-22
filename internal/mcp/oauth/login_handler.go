@@ -34,12 +34,18 @@ func NewLoginHandler(
 		InitialTokenSource:       tokens,
 		AuthorizationCodeFetcher: codeFetcher(callback),
 		NewTokenSource: func(_ context.Context, oauthConfig *oauth2.Config, token *oauth2.Token) (oauth2.TokenSource, error) {
+			unlock, err := store.Lock(config.Name)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+
 			credential := Credential{URL: config.URL, Config: *oauthConfig, Token: *token}
 			if err := store.Save(config.Name, credential); err != nil {
 				return nil, err
 			}
 
-			return NewTokenSource(store, config.Name, credential), nil
+			return NewTokenSource(store, config), nil
 		},
 	})
 }

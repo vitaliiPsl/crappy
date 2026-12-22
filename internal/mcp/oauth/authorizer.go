@@ -44,14 +44,10 @@ func (a *Authorizer) Handler(config mcp.ServerConfig) (auth.OAuthHandler, error)
 }
 
 func (a *Authorizer) storedTokens(config mcp.ServerConfig) (oauth2.TokenSource, error) {
-	credential, err := a.store.Load(config.Name)
-	if err != nil {
+	source := NewTokenSource(a.store, config)
+	if credential, err := source.load(); err != nil || credential == nil {
 		return nil, err
 	}
 
-	if credential == nil || credential.URL != config.URL {
-		return nil, nil
-	}
-
-	return NewTokenSource(a.store, config.Name, *credential), nil
+	return source, nil
 }
