@@ -6,22 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 func TestCallbackFetchesAuthorizationCode(t *testing.T) {
 	t.Parallel()
 
-	callback, err := NewCallback(func(url string) { visit(t, url) })
+	callback, err := NewCallback(0, "/callback", func(url string) { visit(t, url) })
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	defer func() { _ = callback.Close() }()
 
-	result, err := callback.Fetch(timeout(t), &auth.AuthorizationArgs{URL: callback.URL() + "?code=code&state=state&iss=issuer"})
-	if err != nil || result.Code != "code" || result.State != "state" || result.Iss != "issuer" {
+	result, err := callback.Fetch(timeout(t), callback.URL()+"?code=code&state=state&iss=issuer")
+	if err != nil || result.Get("code") != "code" || result.Get("state") != "state" || result.Get("iss") != "issuer" {
 		t.Fatalf("authorization result = %+v, %v", result, err)
 	}
 }
@@ -29,14 +27,14 @@ func TestCallbackFetchesAuthorizationCode(t *testing.T) {
 func TestCallbackReportsDeniedAuthorization(t *testing.T) {
 	t.Parallel()
 
-	callback, err := NewCallback(func(url string) { visit(t, url) })
+	callback, err := NewCallback(0, "/callback", func(url string) { visit(t, url) })
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	defer func() { _ = callback.Close() }()
 
-	args := &auth.AuthorizationArgs{URL: callback.URL() + "?error=access_denied&error_description=User+declined"}
+	args := callback.URL() + "?error=access_denied&error_description=User+declined"
 	if _, err := callback.Fetch(timeout(t), args); err == nil || !strings.Contains(err.Error(), "User declined") {
 		t.Fatalf("denied authorization = %v", err)
 	}

@@ -10,13 +10,23 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
+func TestNewManagerRejectsInvalidMaximumTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, timeout := range []time.Duration{-time.Second, 0, time.Second - time.Nanosecond} {
+		if _, err := NewManager(timeout); err == nil {
+			t.Errorf("accepted maximum background timeout %s", timeout)
+		}
+	}
+}
+
 func TestManagerJobOutlivesCallerDeadline(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	manager := newTestManager(t)
+	manager := newTestManager(t, time.Hour)
 
 	caller, stopCaller := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer stopCaller()
@@ -71,7 +81,7 @@ func TestManagerJobOutlivesCallerDeadline(t *testing.T) {
 func TestManagerScopesJobsAndCancelsRunningWork(t *testing.T) {
 	t.Parallel()
 
-	manager := newTestManager(t)
+	manager := newTestManager(t, time.Hour)
 
 	record, err := manager.Start(t.Context(), "first", "bash", time.Minute, func(ctx context.Context) (kit.ToolOutput, error) {
 		<-ctx.Done()
@@ -146,7 +156,7 @@ func TestManagerRecordsTimeoutErrorsAndPanics(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			manager := newTestManager(t)
+			manager := newTestManager(t, time.Hour)
 
 			record, err := manager.Start(t.Context(), "session", "bash", test.timeout, test.execute)
 			if err != nil {
@@ -166,7 +176,7 @@ func TestManagerRecordsTimeoutErrorsAndPanics(t *testing.T) {
 func TestManagerShutdownCancelsAndWaitsForTools(t *testing.T) {
 	t.Parallel()
 
-	manager := newTestManager(t)
+	manager := newTestManager(t, time.Hour)
 	cancelled := make(chan struct{})
 	release := make(chan struct{})
 
@@ -209,10 +219,9 @@ func TestManagerShutdownCancelsAndWaitsForTools(t *testing.T) {
 func TestManagerEnforcesConfiguredTimeoutLimit(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager(2 * time.Second)
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, time.Second)
 
-	for _, timeout := range []time.Duration{0, -time.Second, 2*time.Second + time.Nanosecond} {
+	for _, timeout := range []time.Duration{0, -time.Second, time.Second + time.Nanosecond} {
 		_, err := manager.Start(t.Context(), "session", "bash", timeout, func(context.Context) (kit.ToolOutput, error) {
 			t.Error("started a job with an invalid timeout")
 
@@ -227,7 +236,7 @@ func TestManagerEnforcesConfiguredTimeoutLimit(t *testing.T) {
 		t.Fatalf("invalid timeouts created jobs: %+v, %v", records, err)
 	}
 
-	_, err := manager.Start(t.Context(), "session", "bash", 2*time.Second, func(context.Context) (kit.ToolOutput, error) {
+	_, err := manager.Start(t.Context(), "session", "bash", time.Second, func(context.Context) (kit.ToolOutput, error) {
 		return kit.NewToolOutput(kit.NewTextContent("done")), nil
 	})
 	if err != nil {
@@ -239,10 +248,14 @@ func TestManagerEnforcesConfiguredTimeoutLimit(t *testing.T) {
 	}
 }
 
-func newTestManager(t *testing.T) *Manager {
+func newTestManager(t *testing.T, maxTimeout time.Duration) *Manager {
 	t.Helper()
 
-	manager := NewManager(time.Hour)
+	manager, err := NewManager(maxTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

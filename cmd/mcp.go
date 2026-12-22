@@ -4,27 +4,21 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
-	"runtime"
 	"slices"
-	"time"
 
+	"github.com/vitaliipsl/crappy/internal/client/cli"
 	"github.com/vitaliipsl/crappy/internal/mcp"
-	"github.com/vitaliipsl/crappy/internal/mcp/oauth"
+	mcpoauth "github.com/vitaliipsl/crappy/internal/mcp/oauth"
+	"github.com/vitaliipsl/crappy/internal/oauth"
 )
 
-const loginTimeout = 5 * time.Minute
-
-func loginServer(ctx context.Context, config mcp.Config, name string, output io.Writer) error {
+func loginMCPServer(ctx context.Context, config mcp.Config, name string, output io.Writer) error {
 	index := slices.IndexFunc(config.Servers, func(server mcp.ServerConfig) bool { return server.Name == name })
 	if index < 0 {
 		return fmt.Errorf("MCP server %q is not configured", name)
 	}
 
-	callback, err := oauth.NewCallback(func(url string) {
-		_, _ = fmt.Fprintf(output, "Opening the browser to authorize %s. If it does not open, visit:\n%s\n", name, url)
-		_ = openBrowser(url)
-	})
+	callback, err := oauth.NewCallback(0, "/callback", cli.BrowserOpener(name, output))
 	if err != nil {
 		return err
 	}
@@ -34,7 +28,13 @@ func loginServer(ctx context.Context, config mcp.Config, name string, output io.
 	config.Servers = []mcp.ServerConfig{config.Servers[index]}
 	config.ConnectTimeout = loginTimeout
 
-	manager := mcp.NewManager(config, oauth.NewAuthorizer(oauth.NewStore(config.CredentialsPath), oauth.WithCallback(callback)))
+	authorizer := mcpoauth.NewAuthorizer(config.CredentialsPath, mcpoauth.WithCallback(callback))
+
+	manager, err := mcp.NewManager(config, authorizer)
+	if err != nil {
+		return fmt.Errorf("create MCP manager: %w", err)
+	}
+
 	defer func() { _ = manager.Shutdown(ctx) }()
 
 	if err := manager.Refresh(ctx); err != nil {
@@ -45,13 +45,4 @@ func loginServer(ctx context.Context, config mcp.Config, name string, output io.
 		name, len(manager.Servers()[0].Tools), config.PollInterval)
 
 	return err
-}
-
-func openBrowser(url string) error {
-	command := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		command = "open"
-	}
-
-	return exec.Command(command, url).Start()
 }

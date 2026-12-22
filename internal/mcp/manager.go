@@ -34,7 +34,11 @@ type Manager struct {
 	mu             sync.RWMutex
 }
 
-func NewManager(config Config, authorizer Authorizer) *Manager {
+func NewManager(config Config, authorizer Authorizer) (*Manager, error) {
+	if config.ConnectTimeout <= 0 {
+		return nil, errors.New("connection timeout must be positive")
+	}
+
 	manager := &Manager{
 		connectTimeout: config.ConnectTimeout,
 		authorizer:     authorizer,
@@ -50,7 +54,7 @@ func NewManager(config Config, authorizer Authorizer) *Manager {
 		})
 	}
 
-	return manager
+	return manager, nil
 }
 
 func (m *Manager) Servers() []Server {

@@ -14,8 +14,8 @@ type Registry struct {
 	providers map[string]ProviderFactory
 }
 
-func NewRegistry(providers []Provider) (*Registry, error) {
-	configured, err := providerFactories(providers)
+func NewRegistry(providers []Provider, credentialsPath string) (*Registry, error) {
+	configured, err := providerFactories(providers, credentialsPath)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +24,6 @@ func NewRegistry(providers []Provider) (*Registry, error) {
 }
 
 func newRegistry(providers map[string]ProviderFactory) (*Registry, error) {
-	registered := make(map[string]ProviderFactory, len(providers))
 	for id, factory := range providers {
 		if id == "" {
 			return nil, errors.New("provider ID is required")
@@ -33,13 +32,9 @@ func newRegistry(providers map[string]ProviderFactory) (*Registry, error) {
 		if factory == nil {
 			return nil, fmt.Errorf("provider %q factory is required", id)
 		}
-
-		registered[id] = factory
 	}
 
-	return &Registry{
-		providers: registered,
-	}, nil
+	return &Registry{providers: providers}, nil
 }
 
 func (r *Registry) Resolve(
@@ -52,7 +47,7 @@ func (r *Registry) Resolve(
 		return nil, fmt.Errorf("%w: %s", ErrProviderNotFound, providerID)
 	}
 
-	resolved, err := factory.CreateModel(ctx, modelID)
+	resolved, err := factory(ctx, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("create model %s/%s: %w", providerID, modelID, err)
 	}

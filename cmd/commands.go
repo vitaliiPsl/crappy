@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"strings"
+	"time"
 
 	"github.com/vitaliipsl/crappy/internal/api"
 	"github.com/vitaliipsl/crappy/internal/client/tui"
@@ -16,16 +15,23 @@ import (
 )
 
 const (
-	commandStatus   = "status"
-	commandStop     = "stop"
-	commandServe    = "--serve"
-	commandMCPLogin = "mcp login"
+	commandStatus         = "status"
+	commandStop           = "stop"
+	commandServe          = "--serve"
+	commandProviderLogin  = "provider login"
+	commandProviderLogout = "provider logout"
+	commandMCPLogin       = "mcp login"
 
-	usage = "usage: crappy [status|stop|mcp login <server>]"
+	loginTimeout = 5 * time.Minute
+
+	usage = `usage: crappy [status|stop]
+       crappy provider login <id>
+       crappy provider logout <id>
+       crappy mcp login <server>`
 )
 
 func run(ctx context.Context, args []string) error {
-	command, err := parseCommand(args)
+	command, target, err := parseCommand(args)
 	if err != nil {
 		return err
 	}
@@ -40,8 +46,13 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("load settings: %w", err)
 	}
 
-	if command == commandMCPLogin {
-		return loginServer(ctx, settings.MCP, args[2], os.Stdout)
+	switch command {
+	case commandProviderLogin:
+		return loginProvider(ctx, settings, target, os.Stdout)
+	case commandProviderLogout:
+		return logoutProvider(ctx, settings, target, os.Stdout)
+	case commandMCPLogin:
+		return loginMCPServer(ctx, settings.MCP, target, os.Stdout)
 	}
 
 	directory := daemonDirectory(settingsPath)
@@ -64,17 +75,24 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func parseCommand(args []string) (string, error) {
-	switch {
-	case len(args) == 0:
-		return "", nil
-	case len(args) == 1 && slices.Contains([]string{commandStatus, commandStop, commandServe}, args[0]):
-		return args[0], nil
-	case len(args) == 3 && strings.Join(args[:2], " ") == commandMCPLogin:
-		return commandMCPLogin, nil
-	default:
-		return "", errors.New(usage)
+func parseCommand(args []string) (string, string, error) {
+	switch len(args) {
+	case 0:
+		return "", "", nil
+	case 1:
+		switch args[0] {
+		case commandStatus, commandStop, commandServe:
+			return args[0], "", nil
+		}
+	case 3:
+		command := args[0] + " " + args[1]
+		switch command {
+		case commandProviderLogin, commandProviderLogout, commandMCPLogin:
+			return command, args[2], nil
+		}
 	}
+
+	return "", "", errors.New(usage)
 }
 
 func openTerminal(ctx context.Context, manager *daemon.Manager, output io.Writer) error {

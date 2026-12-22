@@ -25,7 +25,7 @@ func TestContributorBindsToolsToSessionAndExecution(t *testing.T) {
 	store := state.NewMemoryStore()
 	first := newSessionState(t, store, "first")
 	second := newSessionState(t, store, "second")
-	contributor := NewContributor(background.NewManager(time.Hour))
+	contributor := newTestContributor(t)
 
 	for _, test := range []struct {
 		name    string
@@ -97,7 +97,7 @@ func TestContributorBindsShellToExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			contributor := NewContributor(background.NewManager(time.Hour))
+			contributor := newTestContributor(t)
 
 			first := contributeForSession(t, contributor, sessionState)
 			for _, want := range []string{
@@ -129,6 +129,19 @@ func TestContributorBindsShellToExecution(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newTestContributor(t *testing.T) *Contributor {
+	t.Helper()
+
+	manager, err := background.NewManager(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+
+	return NewContributor(manager)
 }
 
 func newSessionState(t *testing.T, store state.Store, id string) state.State {

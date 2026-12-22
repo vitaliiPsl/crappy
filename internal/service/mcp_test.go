@@ -33,11 +33,15 @@ func TestListMCPServersReportsConnectionStatus(t *testing.T) {
 	}))
 	t.Cleanup(locked.Close)
 
-	manager := mcp.NewManager(mcp.Config{ConnectTimeout: 5 * time.Second, Servers: []mcp.ServerConfig{
+	manager, err := mcp.NewManager(mcp.Config{ConnectTimeout: 5 * time.Second, Servers: []mcp.ServerConfig{
 		{Name: "work", URL: open.URL},
 		{Name: "locked", URL: locked.URL},
 		{Name: "broken", Command: "/does-not-exist/crappy-mcp-server"},
 	}}, loginRequired{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
 
 	servers := NewMCP(manager)

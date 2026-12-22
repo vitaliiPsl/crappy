@@ -17,7 +17,7 @@ import (
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/instructions"
 	"github.com/vitaliipsl/crappy/internal/mcp"
-	"github.com/vitaliipsl/crappy/internal/mcp/oauth"
+	mcpoauth "github.com/vitaliipsl/crappy/internal/mcp/oauth"
 	"github.com/vitaliipsl/crappy/internal/memory"
 	"github.com/vitaliipsl/crappy/internal/model"
 	"github.com/vitaliipsl/crappy/internal/prompt"
@@ -29,8 +29,9 @@ import (
 )
 
 type Runtime struct {
-	services  service.Services
-	harness   *harness.Harness
+	harness  *harness.Harness
+	services service.Services
+
 	scheduler *schedule.Worker
 	jobs      *background.Worker
 	mcp       *mcp.Worker
@@ -42,17 +43,18 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 
-	memories, err := memory.Open(ctx, settings.Memory)
+	storage, err := jsonl.Open(ctx, settings.SessionsPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open session storage: %w", err)
 	}
 
-	models, err := model.NewRegistry(settings.Providers)
+	models, err := model.NewRegistry(settings.Providers, settings.CredentialsPath)
 	if err != nil {
 		return nil, fmt.Errorf("create model registry: %w", err)
 	}
 
 	resolver := models.Resolver(configuration.ProviderID, configuration.ModelID, model.Retry(settings.Retry))
+
 	estimator := token.NewCharacterEstimator()
 
 	compactor, err := compaction.NewCompactor(configuration.CompactionConfig(), resolver,
@@ -67,66 +69,74 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		automatic.WithTrigger(automatic.WhenInputExceedsTokens(configuration.Compaction.ThresholdTokens)),
 	)
 
-	storage, err := jsonl.Open(ctx, settings.SessionsPath)
+	memories, err := memory.Open(ctx, settings.Memory)
 	if err != nil {
-		return nil, fmt.Errorf("open session storage: %w", err)
+		return nil, err
 	}
 
-	schedulesManager, err := schedule.NewManager(ctx, schedule.NewJSONStore(filepath.Join(settings.SessionsPath, "schedules.json")))
+	scheduleStore := schedule.NewJSONStore(filepath.Join(settings.SessionsPath, "schedules.json"))
+
+	scheduleManager, err := schedule.NewManager(ctx, scheduleStore)
 	if err != nil {
 		return nil, fmt.Errorf("open schedules: %w", err)
 	}
 
-	jobsManager := background.NewManager(settings.Tools.MaxBackgroundTimeout)
-	mcpManager := mcp.NewManager(settings.MCP, oauth.NewAuthorizer(oauth.NewStore(settings.MCP.CredentialsPath)))
+	jobManager, err := background.NewManager(settings.Tools.MaxBackgroundTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("create background job manager: %w", err)
+	}
+
+	authorizer := mcpoauth.NewAuthorizer(settings.MCP.CredentialsPath)
+
+	mcpManager, err := mcp.NewManager(settings.MCP, authorizer)
+	if err != nil {
+		return nil, fmt.Errorf("create MCP manager: %w", err)
+	}
 
 	agents := agent.New(configuration.AgentConfig(), resolver,
 		agent.WithToolSetFactory(newToolSetFactory(settings.Tools, storage)),
 		agent.WithContributors(
-			instructions.NewContributor(),
-			local.NewContributor(jobsManager),
-			memory.NewContributor(memories),
-			schedule.NewContributor(schedulesManager),
-			background.NewContributor(jobsManager),
-			prompt.NewContributor(),
-			mcp.NewContributor(mcpManager),
 			automaticCompaction,
+			instructions.NewContributor(),
+			local.NewContributor(jobManager),
+			prompt.NewContributor(),
+
+			memory.NewContributor(memories),
+			schedule.NewContributor(scheduleManager),
+			background.NewContributor(jobManager),
+			mcp.NewContributor(mcpManager),
 		),
 	)
 
-	runtime := harness.New(storage,
+	h := harness.New(storage,
 		harness.WithExecutor(agent.ExecutorName, agent.NewExecutor(agents)),
 		harness.WithExecutor(compactionexec.ExecutorName, compactionexec.New(compactor)),
 	)
 
-	scheduleWorker := schedule.NewWorker(schedulesManager, schedule.NewExecutionDispatcher(runtime), settings.Scheduling.PollInterval)
-	scheduleWorker.Start()
-
-	jobWorker := background.NewWorker(jobsManager, background.NewExecutionDispatcher(runtime))
-	jobWorker.Start()
-
-	mcpWorker := mcp.NewWorker(mcpManager, settings.MCP.PollInterval)
-	mcpWorker.Start()
-
-	sessions := service.NewSessions(runtime, storage.SessionStore())
-
-	return &Runtime{
+	sessions := service.NewSessions(h, storage.SessionStore())
+	runtime := &Runtime{
+		harness: h,
 		services: service.Services{
 			Clients:      clients.NewRegistry(),
 			Sessions:     sessions,
-			Executions:   service.NewExecutions(runtime),
-			Interactions: service.NewInteractions(runtime),
-			Schedules:    service.NewSchedules(sessions, schedulesManager),
-			Context:      service.NewContextInspector(runtime, storage.EntryStore(), agents, estimator),
+			Executions:   service.NewExecutions(h),
+			Interactions: service.NewInteractions(h),
+			Context:      service.NewContextInspector(h, storage.EntryStore(), agents, estimator),
 			Usage:        service.NewUsage(storage),
 			Model:        service.NewModel(configuration),
+			Schedules:    service.NewSchedules(sessions, scheduleManager),
 			MCP:          service.NewMCP(mcpManager),
 		},
-		harness:   runtime,
-		scheduler: scheduleWorker,
-		jobs:      jobWorker,
-		mcp:       mcpWorker,
-	}, nil
+		scheduler: schedule.NewWorker(scheduleManager, schedule.NewExecutionDispatcher(h), settings.Scheduling.PollInterval),
+		jobs:      background.NewWorker(jobManager, background.NewExecutionDispatcher(h)),
+		mcp:       mcp.NewWorker(mcpManager, settings.MCP.PollInterval),
+	}
+
+	runtime.scheduler.Start()
+	runtime.jobs.Start()
+	runtime.mcp.Start()
+
+	return runtime, nil
 }
 
 func (r *Runtime) Services() service.Services {

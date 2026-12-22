@@ -19,7 +19,7 @@ func TestToolBackgroundTimeoutExceedsForegroundMiddlewareLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	manager := newTestManager(t)
+	manager := newTestManager(t, time.Hour)
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
 	underlying := tool.MustNew("work", "Work", func(run *kit.RunContext, _ struct{}) (string, error) {
@@ -84,8 +84,7 @@ func TestToolBackgroundTimeoutExceedsForegroundMiddlewareLimit(t *testing.T) {
 func TestToolForegroundAndInvalidBackgroundTimeouts(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager(90 * time.Second)
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, 90*time.Second)
 
 	underlying := tool.MustNew("work", "Work", func(_ *kit.RunContext, input struct {
 		Value string `json:"value"`

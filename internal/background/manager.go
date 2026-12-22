@@ -29,7 +29,11 @@ type Manager struct {
 	running     sync.WaitGroup
 }
 
-func NewManager(maxTimeout time.Duration) *Manager {
+func NewManager(maxTimeout time.Duration) (*Manager, error) {
+	if maxTimeout < time.Second {
+		return nil, errors.New("maximum background timeout must be at least one second")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &Manager{
@@ -38,7 +42,7 @@ func NewManager(maxTimeout time.Duration) *Manager {
 		cancel:      cancel,
 		completions: make(chan Record),
 		jobs:        make(map[string]*job),
-	}
+	}, nil
 }
 
 func (m *Manager) MaxTimeout() time.Duration {

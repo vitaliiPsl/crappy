@@ -19,14 +19,23 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
+func TestNewManagerRejectsInvalidConnectTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, timeout := range []time.Duration{-time.Second, 0} {
+		if _, err := NewManager(Config{ConnectTimeout: timeout}, &testAuthorizer{}); err == nil {
+			t.Errorf("accepted connection timeout %s", timeout)
+		}
+	}
+}
+
 func TestManagerConnectsServersIndependently(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager(Config{ConnectTimeout: 5 * time.Second, Servers: []ServerConfig{
-		{Name: "healthy", URL: serveHTTP(t, newTestServer()).URL},
-		{Name: "broken", Command: "/does-not-exist/crappy-mcp-server"},
-	}}, &testAuthorizer{})
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, 5*time.Second, &testAuthorizer{},
+		ServerConfig{Name: "healthy", URL: serveHTTP(t, newTestServer()).URL},
+		ServerConfig{Name: "broken", Command: "/does-not-exist/crappy-mcp-server"},
+	)
 
 	for _, server := range manager.Servers() {
 		if !errors.Is(server.Error, ErrNotConnected) {
@@ -112,8 +121,7 @@ func TestManagerConnectsThroughAuthorizer(t *testing.T) {
 	t.Parallel()
 
 	authorizer := &testAuthorizer{}
-	manager := NewManager(Config{ConnectTimeout: 5 * time.Second, Servers: []ServerConfig{{Name: "work", URL: serveProtected(t).URL}}}, authorizer)
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, 5*time.Second, authorizer, ServerConfig{Name: "work", URL: serveProtected(t).URL})
 
 	if err := manager.Refresh(t.Context()); !errors.Is(err, ErrAuthorizationRequired) {
 		t.Fatalf("refresh before login = %v", err)
@@ -134,8 +142,7 @@ func TestManagerBoundsConnection(t *testing.T) {
 	t.Parallel()
 
 	endpoint, _ := serveBlocking(t)
-	manager := NewManager(Config{ConnectTimeout: 100 * time.Millisecond, Servers: []ServerConfig{{Name: "slow", URL: endpoint.URL}}}, &testAuthorizer{})
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, 100*time.Millisecond, &testAuthorizer{}, ServerConfig{Name: "slow", URL: endpoint.URL})
 
 	started := time.Now()
 
@@ -250,11 +257,23 @@ func serveBlocking(t *testing.T) (*httptest.Server, <-chan struct{}) {
 	return httpServer, requested
 }
 
+func newTestManager(t *testing.T, timeout time.Duration, authorizer Authorizer, servers ...ServerConfig) *Manager {
+	t.Helper()
+
+	manager, err := NewManager(Config{ConnectTimeout: timeout, Servers: servers}, authorizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+
+	return manager
+}
+
 func connected(t *testing.T, servers ...ServerConfig) *Manager {
 	t.Helper()
 
-	manager := NewManager(Config{ConnectTimeout: 5 * time.Second, Servers: servers}, &testAuthorizer{})
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	manager := newTestManager(t, 5*time.Second, &testAuthorizer{}, servers...)
 
 	if err := manager.Refresh(t.Context()); err != nil {
 		t.Logf("refresh: %v", err)

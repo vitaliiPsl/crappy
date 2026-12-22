@@ -16,12 +16,12 @@ func TestResolverUsesBoundModel(t *testing.T) {
 	secondModel := kittest.NewModel(t)
 
 	registry, err := newRegistry(map[string]ProviderFactory{
-		"first": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		"first": func(context.Context, string) (kit.Model, error) {
 			return firstModel, nil
-		}),
-		"second": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		},
+		"second": func(context.Context, string) (kit.Model, error) {
 			return secondModel, nil
-		}),
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewRegistry() error = %v", err)
@@ -29,7 +29,7 @@ func TestResolverUsesBoundModel(t *testing.T) {
 
 	resolver := registry.Resolver("first", "first-model")
 
-	resolved, err := resolver.Resolve(context.Background())
+	resolved, err := resolver.Resolve(t.Context())
 	if err != nil {
 		t.Fatalf("first Resolve() error = %v", err)
 	}
@@ -40,7 +40,7 @@ func TestResolverUsesBoundModel(t *testing.T) {
 
 	resolver = registry.Resolver("second", "second-model")
 
-	resolved, err = resolver.Resolve(context.Background())
+	resolved, err = resolver.Resolve(t.Context())
 	if err != nil {
 		t.Fatalf("second Resolve() error = %v", err)
 	}
@@ -59,9 +59,9 @@ func staticRegistry(t *testing.T, model kit.Model) *Registry {
 	t.Helper()
 
 	registry, err := newRegistry(map[string]ProviderFactory{
-		"provider": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		"provider": func(context.Context, string) (kit.Model, error) {
 			return model, nil
-		}),
+		},
 	})
 	if err != nil {
 		t.Fatalf("newRegistry() error = %v", err)
@@ -82,7 +82,7 @@ func TestResolverAppliesMiddleware(t *testing.T) {
 	base := kittest.NewModel(t)
 	registry := staticRegistry(t, base)
 
-	resolved, err := registry.Resolver("provider", "model", label("only")).Resolve(context.Background())
+	resolved, err := registry.Resolver("provider", "model", label("only")).Resolve(t.Context())
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -107,7 +107,7 @@ func TestResolverAppliesMiddlewareInRegistrationOrder(t *testing.T) {
 		"model",
 		label("outer"),
 		label("inner"),
-	).Resolve(context.Background())
+	).Resolve(t.Context())
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -127,9 +127,9 @@ func TestResolverSkipsMiddlewareWhenResolutionFails(t *testing.T) {
 	t.Parallel()
 
 	registry, err := newRegistry(map[string]ProviderFactory{
-		"provider": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		"provider": func(context.Context, string) (kit.Model, error) {
 			return nil, errors.New("unavailable")
-		}),
+		},
 	})
 	if err != nil {
 		t.Fatalf("newRegistry() error = %v", err)
@@ -142,7 +142,7 @@ func TestResolverSkipsMiddlewareWhenResolutionFails(t *testing.T) {
 		return resolved
 	})
 
-	if _, err := resolver.Resolve(context.Background()); err == nil {
+	if _, err := resolver.Resolve(t.Context()); err == nil {
 		t.Fatal("Resolve() error = nil, want a resolution error")
 	}
 

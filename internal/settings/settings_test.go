@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/x/retry"
 
 	"github.com/vitaliipsl/crappy/internal/memory"
+	"github.com/vitaliipsl/crappy/internal/model"
 	"github.com/vitaliipsl/crappy/internal/schedule"
 )
 
@@ -24,8 +26,13 @@ func TestLoadFileSeedsDefaults(t *testing.T) {
 		t.Fatalf("LoadFile() error = %v", err)
 	}
 
-	if got, want := len(loaded.Providers), 3; got != want {
-		t.Fatalf("providers = %d, want %d", got, want)
+	chatgpt := model.Provider{ID: "chatgpt", API: "chatgpt", OAuth: "chatgpt"}
+	if !slices.Contains(loaded.Providers, chatgpt) || !slices.Equal(loaded.Providers, model.DefaultProviders()) {
+		t.Fatalf("seeded providers = %+v", loaded.Providers)
+	}
+
+	if !filepath.IsAbs(loaded.CredentialsPath) {
+		t.Fatalf("CredentialsPath = %q, want absolute path", loaded.CredentialsPath)
 	}
 
 	if !filepath.IsAbs(loaded.ConfigPath) {

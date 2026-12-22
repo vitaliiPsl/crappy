@@ -14,7 +14,7 @@ func TestWorkerDispatchesCompletionsAndCancelsDispatchOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	manager := newTestManager(t)
+	manager := newTestManager(t, time.Hour)
 	dispatched := make(chan Record, 1)
 	cancelled := make(chan struct{})
 	worker := NewWorker(manager, dispatchFunc(func(ctx context.Context, record Record) error {

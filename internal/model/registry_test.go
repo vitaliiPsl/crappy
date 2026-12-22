@@ -17,7 +17,7 @@ func TestRegistryResolvesProviderModels(t *testing.T) {
 	calls := make(map[string]int)
 
 	registry, err := newRegistry(map[string]ProviderFactory{
-		"provider": ProviderFactoryFunc(func(
+		"provider": func(
 			_ context.Context,
 			modelID string,
 		) (kit.Model, error) {
@@ -27,14 +27,14 @@ func TestRegistryResolvesProviderModels(t *testing.T) {
 			}
 
 			return second, nil
-		}),
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
 	for range 2 {
-		resolved, err := registry.Resolve(context.Background(), "provider", "first")
+		resolved, err := registry.Resolve(t.Context(), "provider", "first")
 		if err != nil {
 			t.Fatalf("Resolve() error = %v", err)
 		}
@@ -44,7 +44,7 @@ func TestRegistryResolvesProviderModels(t *testing.T) {
 		}
 	}
 
-	resolved, err := registry.Resolve(context.Background(), "provider", "second")
+	resolved, err := registry.Resolve(t.Context(), "provider", "second")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -69,18 +69,18 @@ func TestRegistrySeparatesProviders(t *testing.T) {
 	second := kittest.NewModel(t)
 
 	registry, err := newRegistry(map[string]ProviderFactory{
-		"first": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		"first": func(context.Context, string) (kit.Model, error) {
 			return first, nil
-		}),
-		"second": ProviderFactoryFunc(func(context.Context, string) (kit.Model, error) {
+		},
+		"second": func(context.Context, string) (kit.Model, error) {
 			return second, nil
-		}),
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
-	resolved, err := registry.Resolve(context.Background(), "first", "model")
+	resolved, err := registry.Resolve(t.Context(), "first", "model")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -89,7 +89,7 @@ func TestRegistrySeparatesProviders(t *testing.T) {
 		t.Fatal("Resolve() returned the wrong model")
 	}
 
-	resolved, err = registry.Resolve(context.Background(), "second", "model")
+	resolved, err = registry.Resolve(t.Context(), "second", "model")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRegistryRejectsUnknownProvider(t *testing.T) {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
-	_, err = registry.Resolve(context.Background(), "missing", "model")
+	_, err = registry.Resolve(t.Context(), "missing", "model")
 	if !errors.Is(err, ErrProviderNotFound) {
 		t.Fatalf("Resolve() error = %v, want ErrProviderNotFound", err)
 	}

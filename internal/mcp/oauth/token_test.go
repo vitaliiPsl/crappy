@@ -5,13 +5,15 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+
+	"github.com/vitaliipsl/crappy/internal/oauth"
 )
 
 func TestTokenSourceRefreshesAndStoresTokens(t *testing.T) {
 	t.Parallel()
 
 	server := serveAuthorization(t)
-	store := NewStore(t.TempDir())
+	store := oauth.NewStore[Credential](t.TempDir())
 
 	tokens := NewTokenSource(store, "work", Credential{
 		URL:    server.URL + "/mcp",

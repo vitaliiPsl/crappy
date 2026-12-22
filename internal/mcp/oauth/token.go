@@ -5,17 +5,25 @@ import (
 	"sync"
 
 	"golang.org/x/oauth2"
+
+	"github.com/vitaliipsl/crappy/internal/oauth"
 )
 
+type Credential struct {
+	URL    string        `json:"url"`
+	Config oauth2.Config `json:"config"`
+	Token  oauth2.Token  `json:"token"`
+}
+
 type TokenSource struct {
-	store      *Store
+	store      *oauth.Store[Credential]
 	server     string
 	credential Credential
 	tokens     oauth2.TokenSource
 	mu         sync.Mutex
 }
 
-func NewTokenSource(store *Store, server string, credential Credential) *TokenSource {
+func NewTokenSource(store *oauth.Store[Credential], server string, credential Credential) *TokenSource {
 	return &TokenSource{
 		store:      store,
 		server:     server,
