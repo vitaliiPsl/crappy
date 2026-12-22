@@ -18,7 +18,7 @@ import (
 
 const discovery = `{"issuer":"https://auth.openai.com","id_token_signing_alg_values_supported":["ES256"],"jwks_uri":"https://auth.openai.com/keys","revocation_endpoint":"https://auth.openai.com/revoke"}`
 
-func TestLogoutClearsLocalTokensOnRevocationFailure(t *testing.T) {
+func TestLogoutDeletesRegistrationOnRevocationFailure(t *testing.T) {
 	t.Parallel()
 	c := expiringCredentials(t, t.TempDir())
 
@@ -31,6 +31,15 @@ func TestLogoutClearsLocalTokensOnRevocationFailure(t *testing.T) {
 	})
 	if err := c.Logout(ctx); err == nil || !strings.Contains(err.Error(), "signed out locally") {
 		t.Fatalf("logout = %v", err)
+	}
+
+	saved, err := c.store.Load("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved != nil {
+		t.Fatal("registration still present after logout")
 	}
 
 	if _, err := c.Headers(ctx); !errors.Is(err, kit.ErrAuthentication) {

@@ -83,26 +83,20 @@ func (c *Credentials) Logout(ctx context.Context) error {
 		return err
 	}
 
-	if saved.ClientID == "" {
+	if saved.ClientID == "" || saved.Token == nil {
 		return c.store.Delete(c.provider)
-	}
-
-	if saved.Token == nil {
-		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	err = revoke(ctx, saved.ClientID, saved.Token.RefreshToken)
-
-	saved.Token = nil
-	if saveErr := c.store.Save(c.provider, *saved); saveErr != nil {
-		return errors.Join(saveErr, err)
+	revokeErr := revoke(ctx, saved.ClientID, saved.Token.RefreshToken)
+	if err := c.store.Delete(c.provider); err != nil {
+		return errors.Join(err, revokeErr)
 	}
 
-	if err != nil {
-		return fmt.Errorf("signed out locally, but remote revocation was not confirmed. Disconnect the app in ChatGPT settings: %w", err)
+	if revokeErr != nil {
+		return fmt.Errorf("signed out locally, but remote revocation was not confirmed. Disconnect the app in ChatGPT settings: %w", revokeErr)
 	}
 
 	return nil

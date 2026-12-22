@@ -41,7 +41,7 @@ providers:
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(credentials, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(credentials, []byte(`{"client_id":"issued","subject":"user"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

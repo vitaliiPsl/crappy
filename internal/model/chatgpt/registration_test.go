@@ -43,7 +43,23 @@ func TestLoginAndLogoutReachRunningModels(t *testing.T) {
 		t.Fatalf("after logout = %v", err)
 	}
 
-	auth.login(t, NewCredentials("work", directory))
+	other := newTestIssuer(t)
+	other.clientID = "second-client"
+	other.subject = "second-account"
+	other.login(t, NewCredentials("work", directory))
+
+	if other.query.Get("ext_agent_host_id") != auth.query.Get("ext_agent_host_id") || other.query.Has("id_token_hint") {
+		t.Fatal("expected a fresh registration on the same host")
+	}
+
+	saved, err := daemon.store.Load("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved == nil || saved.ClientID != other.clientID || saved.Subject != other.subject {
+		t.Fatal("second account was not registered")
+	}
 
 	if _, err := daemon.Headers(t.Context()); err != nil {
 		t.Fatal(err)
@@ -116,11 +132,13 @@ func TestFailedLoginPreservesActiveRegistration(t *testing.T) {
 }
 
 type testIssuer struct {
-	t       *testing.T
-	signer  jose.Signer
-	keys    string
-	query   url.Values
-	invalid string
+	t        *testing.T
+	clientID string
+	subject  string
+	signer   jose.Signer
+	keys     string
+	query    url.Values
+	invalid  string
 }
 
 func newTestIssuer(t *testing.T) *testIssuer {
@@ -141,7 +159,7 @@ func newTestIssuer(t *testing.T) *testIssuer {
 		t.Fatal(err)
 	}
 
-	return &testIssuer{t: t, signer: signer, keys: string(keys)}
+	return &testIssuer{t: t, clientID: "issued", subject: "subject", signer: signer, keys: string(keys)}
 }
 
 func (a *testIssuer) login(t *testing.T, c *Credentials) {
@@ -160,13 +178,13 @@ func (a *testIssuer) open(address string) {
 		a.t.Fatal("incomplete authorization request")
 	}
 
-	clientID := "issued"
+	clientID := a.clientID
 	if a.query == nil {
 		if query.Get("client_id") != dynamicClient || query.Get("agent_name_hint") != "Crappy" {
 			a.t.Fatal("invalid initial registration")
 		}
 	} else {
-		if query.Get("client_id") != "issued" || query.Has("agent_name_hint") || host != a.query.Get("ext_agent_host_id") || query.Get("nonce") == a.query.Get("nonce") {
+		if query.Get("client_id") != a.clientID || query.Has("agent_name_hint") || host != a.query.Get("ext_agent_host_id") || query.Get("nonce") == a.query.Get("nonce") {
 			a.t.Fatal("invalid returning login")
 		}
 
@@ -200,14 +218,14 @@ func (a *testIssuer) respond(r *http.Request) (int, string) {
 			return 400, `{"error":"invalid_grant"}`
 		}
 
-		if r.FormValue("client_id") != "issued" || r.FormValue("resource") != BaseURL || r.FormValue("code") != "test" || r.FormValue("redirect_uri") != a.query.Get("redirect_uri") || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != a.query.Get("code_challenge") {
+		if r.FormValue("client_id") != a.clientID || r.FormValue("resource") != BaseURL || r.FormValue("code") != "test" || r.FormValue("redirect_uri") != a.query.Get("redirect_uri") || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != a.query.Get("code_challenge") {
 			a.t.Fatal("invalid token exchange")
 		}
 	default:
 		a.t.Fatalf("unexpected endpoint %s", r.URL)
 	}
 
-	claims := map[string]any{"iss": issuer, "aud": "issued", "sub": "subject", "nonce": a.query.Get("nonce"), "exp": time.Now().Add(time.Hour).Unix()}
+	claims := map[string]any{"iss": issuer, "aud": a.clientID, "sub": a.subject, "nonce": a.query.Get("nonce"), "exp": time.Now().Add(time.Hour).Unix()}
 
 	scope := "openid resource.invoke chatgpt.tokens.use.direct"
 	switch a.invalid {
