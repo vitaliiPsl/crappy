@@ -26,10 +26,10 @@ type token struct {
 }
 
 func (t *token) authorized() bool {
-	if t == nil || t.AccessToken == "" {
-		return false
-	}
+	return t != nil && t.AccessToken != "" && t.hasPlanScopes()
+}
 
+func (t *token) hasPlanScopes() bool {
 	scopes := strings.Fields(t.Scope)
 
 	return slices.Contains(scopes, planScope) && slices.Contains(scopes, "resource.invoke")
@@ -62,6 +62,10 @@ func requestToken(ctx context.Context, clientID string, form url.Values) (*token
 
 	if response.StatusCode != http.StatusOK || result.Error != "" {
 		return nil, fmt.Errorf("ChatGPT token request failed (HTTP %d): %s", response.StatusCode, result.Error)
+	}
+
+	if form.Get("grant_type") == "authorization_code" && !result.hasPlanScopes() {
+		return &result.token, nil
 	}
 
 	if result.AccessToken == "" || result.ExpiresIn <= 0 {

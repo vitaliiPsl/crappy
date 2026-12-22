@@ -78,6 +78,77 @@ func TestExpiredCodeRetriesWithIssuedClient(t *testing.T) {
 	}
 }
 
+func TestLoginRetriesDeclinedPlanAccess(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	cli := NewCredentials("work", directory)
+	daemon := NewCredentials("work", directory)
+	auth := newTestIssuer(t)
+	auth.invalid = "identity_only"
+
+	err := cli.Login(tokenContext(t, auth.respond), auth.open)
+	if !errors.Is(err, kit.ErrAuthentication) || auth.query.Has("prompt") {
+		t.Fatalf("initial login = %v, prompt = %q", err, auth.query.Get("prompt"))
+	}
+
+	saved, err := daemon.store.Load("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved == nil || saved.ClientID != auth.clientID || saved.Subject != auth.subject || saved.Token != nil {
+		t.Fatal("expected only the verified registration to be retained")
+	}
+
+	if _, err := daemon.Headers(t.Context()); !errors.Is(err, kit.ErrAuthentication) {
+		t.Fatalf("after decline = %v", err)
+	}
+
+	auth.invalid = ""
+	auth.login(t, NewCredentials("work", directory))
+
+	if auth.query.Get("prompt") != "consent" || auth.query.Has("id_token_hint") {
+		t.Fatal("expected a new consent request without a token hint")
+	}
+
+	if _, err := daemon.Headers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	auth.login(t, cli)
+
+	if auth.query.Has("prompt") {
+		t.Fatal("ordinary login requested consent again")
+	}
+}
+
+func TestLoginWithoutPlanAccessClearsActiveTokens(t *testing.T) {
+	t.Parallel()
+
+	c := NewCredentials("work", t.TempDir())
+	auth := newTestIssuer(t)
+	auth.login(t, c)
+
+	auth.invalid = "scope"
+	if err := c.Login(tokenContext(t, auth.respond), auth.open); !errors.Is(err, kit.ErrAuthentication) {
+		t.Fatalf("login = %v", err)
+	}
+
+	saved, err := c.store.Load("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved == nil || saved.Token != nil {
+		t.Fatal("expected registration without tokens")
+	}
+
+	if _, err := c.Headers(t.Context()); !errors.Is(err, kit.ErrAuthentication) {
+		t.Fatalf("after decline = %v", err)
+	}
+}
+
 func TestLoginRejectsUnrelatedCallback(t *testing.T) {
 	t.Parallel()
 
@@ -110,7 +181,7 @@ func TestFailedLoginPreservesActiveRegistration(t *testing.T) {
 	auth := newTestIssuer(t)
 	auth.login(t, c)
 
-	for _, field := range []string{"nonce", "aud", "iss", "sub", "exp", "scope", "signature", "client_id"} {
+	for _, field := range []string{"nonce", "aud", "iss", "sub", "exp", "signature", "client_id", "missing_access_token"} {
 		t.Run(field, func(t *testing.T) {
 			auth.invalid = field
 
@@ -240,6 +311,13 @@ func (a *testIssuer) respond(r *http.Request) (int, string) {
 	raw, err := jwt.Signed(a.signer).Claims(claims).Serialize()
 	if err != nil {
 		a.t.Fatal(err)
+	}
+
+	switch a.invalid {
+	case "identity_only":
+		return 200, fmt.Sprintf(`{"scope":"openid","id_token":%q}`, raw)
+	case "missing_access_token":
+		return 200, fmt.Sprintf(`{"scope":%q,"id_token":%q}`, scope, raw)
 	}
 
 	return 200, fmt.Sprintf(`{"access_token":"access","refresh_token":"refresh","expires_in":3600,"scope":%q,"id_token":%q}`, scope, raw)

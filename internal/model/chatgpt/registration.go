@@ -20,9 +20,10 @@ const (
 )
 
 type registration struct {
-	ClientID string `json:"client_id"`
-	Subject  string `json:"subject"`
-	Token    *token `json:"token,omitempty"`
+	ClientID     string `json:"client_id"`
+	Subject      string `json:"subject"`
+	NeedsConsent bool   `json:"needs_consent,omitempty"`
+	Token        *token `json:"token,omitempty"`
 }
 
 func (r *registration) authorize(ctx context.Context, open func(string), hostID string) error {
@@ -76,10 +77,6 @@ func (r *registration) authorize(ctx context.Context, open func(string), hostID 
 		return errors.New("ChatGPT account mismatch")
 	}
 
-	if !tokens.authorized() {
-		return errors.New("ChatGPT plan usage was not granted")
-	}
-
 	r.Subject, r.Token = subject, tokens
 
 	return nil
@@ -103,7 +100,9 @@ func (r *registration) authorizationURL(redirect, hostID, state, nonce, verifier
 		options = append(options, oauth2.SetAuthURLParam("agent_name_hint", "Crappy"))
 	} else {
 		client.ClientID = r.ClientID
-		if r.Token != nil && r.Token.IDToken != "" {
+		if r.NeedsConsent {
+			options = append(options, oauth2.SetAuthURLParam("prompt", "consent"))
+		} else if r.Token != nil && r.Token.IDToken != "" {
 			options = append(options, oauth2.SetAuthURLParam("id_token_hint", r.Token.IDToken))
 		}
 	}

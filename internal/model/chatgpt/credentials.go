@@ -68,7 +68,7 @@ func (c *Credentials) Login(ctx context.Context, open func(string)) error {
 	}
 	defer unlock()
 
-	return c.store.Save(c.provider, *saved)
+	return c.saveGrant(saved)
 }
 
 func (c *Credentials) Logout(ctx context.Context) error {
@@ -175,12 +175,22 @@ func (c *Credentials) refresh(ctx context.Context, saved *registration) error {
 	next.IDToken = saved.Token.IDToken
 
 	saved.Token = next
+
+	return c.saveGrant(saved)
+}
+
+func (c *Credentials) saveGrant(saved *registration) error {
+	saved.NeedsConsent = !saved.Token.authorized()
+	if saved.NeedsConsent {
+		saved.Token = nil
+	}
+
 	if err := c.store.Save(c.provider, *saved); err != nil {
 		return err
 	}
 
-	if !next.authorized() {
-		return c.loginRequired()
+	if saved.NeedsConsent {
+		return fmt.Errorf("%w: ChatGPT plan usage was not granted", kit.ErrAuthentication)
 	}
 
 	return nil

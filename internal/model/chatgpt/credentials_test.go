@@ -82,7 +82,7 @@ func TestConcurrentRequestsShareRefresh(t *testing.T) {
 	}
 }
 
-func TestRefreshOnlyClearsInvalidGrant(t *testing.T) {
+func TestRefreshPreservesTokensOnTemporaryFailure(t *testing.T) {
 	t.Parallel()
 
 	credentials := expiringCredentials(t, t.TempDir())
@@ -92,17 +92,40 @@ func TestRefreshOnlyClearsInvalidGrant(t *testing.T) {
 		t.Fatalf("temporary failure = %v", err)
 	}
 
-	if saved, err := credentials.store.Load("work"); err != nil || saved == nil {
+	if saved, err := credentials.store.Load("work"); err != nil || saved == nil || saved.Token == nil {
 		t.Fatalf("credential after temporary error = %+v, %v", saved, err)
 	}
+}
 
-	invalid := tokenContext(t, func(*http.Request) (int, string) { return 400, `{"error":"invalid_grant"}` })
-	if _, err := credentials.Headers(invalid); !errors.Is(err, kit.ErrAuthentication) {
-		t.Fatalf("invalid grant = %v", err)
-	}
+func TestRefreshClearsUnusableTokens(t *testing.T) {
+	t.Parallel()
 
-	if saved, err := credentials.store.Load("work"); err != nil || saved == nil || saved.Token != nil || saved.ClientID != "issued" {
-		t.Fatalf("credential after invalid grant = %+v, %v", saved, err)
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body         string
+		needsConsent bool
+	}{
+		{"expired", 400, `{"error":"invalid_grant"}`, false},
+		{"reduced scope", 200, `{"access_token":"new","expires_in":3600,"scope":"openid"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credentials := expiringCredentials(t, t.TempDir())
+			ctx := tokenContext(t, func(*http.Request) (int, string) { return tc.status, tc.body })
+
+			if _, err := credentials.Headers(ctx); !errors.Is(err, kit.ErrAuthentication) {
+				t.Fatalf("headers = %v", err)
+			}
+
+			saved, err := credentials.store.Load("work")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if saved == nil || saved.Token != nil || saved.ClientID != "issued" || saved.NeedsConsent != tc.needsConsent {
+				t.Fatalf("registration after refresh = %+v", saved)
+			}
+		})
 	}
 }
 
