@@ -7,7 +7,12 @@ import (
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
-var composerStyle = lipgloss.NewStyle().Background(theme.Default.SurfaceAlt)
+var (
+	composerStyle = lipgloss.NewStyle().Background(theme.Default.SurfaceAlt)
+	commandStyle  = lipgloss.NewStyle().Foreground(theme.Default.Subtle)
+	selectedStyle = lipgloss.NewStyle().Foreground(theme.Default.Primary).Bold(true)
+	warningStyle  = lipgloss.NewStyle().Foreground(theme.Default.Warning)
+)
 
 func composerStyles(styles textarea.Styles) textarea.Styles {
 	state := textarea.StyleState{

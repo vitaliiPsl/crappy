@@ -21,6 +21,19 @@ func New(commands ...Command) *Registry {
 	return &Registry{commands: append([]Command(nil), commands...)}
 }
 
+func (r *Registry) Match(prefix string) []Command {
+	prefix = strings.ToLower(prefix)
+
+	var matches []Command
+	for _, command := range r.commands {
+		if strings.HasPrefix(command.Name, prefix) {
+			matches = append(matches, command)
+		}
+	}
+
+	return matches
+}
+
 func (r *Registry) Execute(text string) (tea.Cmd, bool, error) {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") || strings.ContainsRune(text, '\n') {

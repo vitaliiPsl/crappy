@@ -352,3 +352,41 @@ type contextModelResolver struct {
 func (r contextModelResolver) Resolve(context.Context) (kit.Model, error) {
 	return r.model, nil
 }
+
+func TestCommandDiscoveryDuringExecution(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	screen.Init()
+	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	screen.applyExecution(execution.Record{ID: "running", Status: execution.Running})
+	screen.Update(tea.PasteMsg{Content: "/co"})
+
+	view := screen.View().Content
+	for _, want := range []string{"/compact", "/context", "Inspect current agent context", "Tab", "Dismiss"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in %s", want, view)
+		}
+	}
+
+	screen.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+
+	if _, cmd := screen.Update(tea.KeyPressMsg{Code: tea.KeyTab}); cmd != nil || screen.composer.Value() != "/context" {
+		t.Fatal("Tab should complete the selected command without executing it")
+	}
+
+	screen.composer.Reset()
+	screen.Update(tea.PasteMsg{Content: "/"})
+
+	if _, cmd := screen.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); cmd != nil || screen.composer.Suggesting() {
+		t.Fatal("Escape should dismiss the menu without cancelling the run")
+	}
+
+	screen.Update(tea.PasteMsg{Content: "he"})
+	_, submit := screen.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	screen.Update(submit())
+
+	if !strings.Contains(screen.View().Content, "Show available commands") || screen.composer.Value() != "" || !screen.running() {
+		t.Fatal("Enter should execute the selected command locally")
+	}
+}

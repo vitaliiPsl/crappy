@@ -80,11 +80,11 @@ func New(ctx context.Context, services Services, sessionID string) *Model {
 		sessionID:  sessionID,
 		loading:    make(map[string]bool),
 		transcript: transcript.New(),
-		composer:   composer.New(),
 		prompt:     promptview.New(),
 		queue:      queueview.New(),
 	}
 	model.commands = model.newCommands()
+	model.composer = composer.New(model.commands.Match)
 
 	return model
 }
@@ -180,6 +180,10 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 			return m, m.prompt.Update(message)
+		}
+
+		if m.composer.Suggesting() {
+			return m, m.composer.Update(message)
 		}
 
 		if message.String() == cancelKey && m.running() {

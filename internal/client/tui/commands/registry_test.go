@@ -71,3 +71,24 @@ func TestRegistryHelpUsesItsOwnCatalogue(t *testing.T) {
 		t.Fatalf("help changed registration order: %q", help)
 	}
 }
+
+func TestRegistryMatchesPrefixesInRegistrationOrder(t *testing.T) {
+	t.Parallel()
+
+	registry := New(Command{Name: "help"}, Command{Name: "compact"}, Command{Name: "context"})
+	for _, test := range []struct{ prefix, want string }{
+		{"", "help compact context"},
+		{"CO", "compact context"},
+		{"cont", "context"},
+		{"unknown", ""},
+	} {
+		var names []string
+		for _, command := range registry.Match(test.prefix) {
+			names = append(names, command.Name)
+		}
+
+		if got := strings.Join(names, " "); got != test.want {
+			t.Errorf("matches for %q = %q, want %q", test.prefix, got, test.want)
+		}
+	}
+}

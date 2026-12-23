@@ -23,7 +23,6 @@ const (
 )
 
 func (m *Model) render() string {
-	m.composer.SetWidth(m.contentWidth())
 	m.prompt.SetSize(m.contentWidth(), max(5, m.height/2))
 	m.queue.SetSize(m.contentWidth(), m.height)
 
@@ -32,10 +31,17 @@ func (m *Model) render() string {
 	shortcuts := m.shortcutsView()
 
 	available := m.height - pageStyle.GetVerticalFrameSize() - transcriptAreaStyle.GetVerticalFrameSize() -
-		lipgloss.Height(header) - lipgloss.Height(status) - lipgloss.Height(shortcuts) - minimumContentSize
-	m.prompt.SetSize(m.contentWidth(), min(max(5, m.height/2), max(5, available)))
+		lipgloss.Height(header) - lipgloss.Height(shortcuts)
+	if status != "" {
+		available -= lipgloss.Height(status)
+	}
 
-	height := m.transcriptHeight(header, status, shortcuts)
+	inputHeight := available - minimumContentSize
+	m.prompt.SetSize(m.contentWidth(), min(max(5, m.height/2), max(5, inputHeight)))
+	m.composer.SetSize(m.contentWidth(), inputHeight)
+
+	input := m.inputView()
+	height := max(available-lipgloss.Height(input), minimumContentSize)
 	m.transcript.SetSize(m.contentWidth(), height)
 	m.queue.SetSize(m.contentWidth(), height)
 
@@ -49,24 +55,9 @@ func (m *Model) render() string {
 		parts = append(parts, status)
 	}
 
-	parts = append(parts, m.inputView(), shortcuts)
+	parts = append(parts, input, shortcuts)
 
 	return pageStyle.Render(strings.Join(parts, sectionSeparator))
-}
-
-func (m *Model) transcriptHeight(header, status, shortcuts string) int {
-	height := m.height -
-		pageStyle.GetVerticalFrameSize() -
-		transcriptAreaStyle.GetVerticalFrameSize() -
-		lipgloss.Height(m.inputView()) -
-		lipgloss.Height(header) -
-		lipgloss.Height(shortcuts)
-
-	if status != "" {
-		height -= lipgloss.Height(status)
-	}
-
-	return max(height, minimumContentSize)
 }
 
 func (m *Model) inputView() string {
@@ -128,6 +119,15 @@ func (m *Model) shortcutsView() string {
 		return m.prompt.Shortcuts()
 	}
 
+	if m.composer.Suggesting() {
+		return hints.Render(m.contentWidth(),
+			hints.Hint{Key: "↑/↓", Label: "Select"},
+			hints.Hint{Key: "Tab", Label: "Complete"},
+			hints.Hint{Key: "Enter", Label: "Run"},
+			hints.Hint{Key: "Esc", Label: "Dismiss"},
+		)
+	}
+
 	var values []hints.Hint
 
 	if m.terminalErr == nil {
@@ -150,6 +150,8 @@ func (m *Model) shortcutsView() string {
 
 	if m.running() {
 		values = append(values, hints.Hint{Key: "Esc", Label: "Cancel current"})
+	} else {
+		values = append(values, hints.Hint{Key: "Ctrl+P", Label: "Sessions"})
 	}
 
 	return hints.Render(m.contentWidth(), values...)

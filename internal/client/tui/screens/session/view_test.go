@@ -80,3 +80,37 @@ func TestViewFitsWindowWithContext(t *testing.T) {
 		})
 	}
 }
+
+func TestComposerFitsWindowWithMenuAndLongPaste(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	screen.Init()
+	screen.applyExecution(execution.Record{ID: "running", Status: execution.Running})
+
+	for _, size := range [][2]int{{40, 12}, {80, 20}, {120, 30}} {
+		screen.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+
+		for _, input := range []string{"/", strings.Repeat("test line\n", 40)} {
+			screen.composer.Reset()
+			screen.Update(tea.PasteMsg{Content: input})
+
+			if input == "/" {
+				screen.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+			}
+
+			view := screen.View().Content
+			if width, height := lipgloss.Width(view), lipgloss.Height(view); width != size[0] || height != size[1] {
+				t.Fatalf("view = %dx%d, want %dx%d: %q", width, height, size[0], size[1], view)
+			}
+
+			if input == "/" && !strings.Contains(view, "/resume") {
+				t.Fatalf("selected command hidden: %s", view)
+			}
+
+			if screen.composer.Value() != input {
+				t.Fatal("resizing truncated the input")
+			}
+		}
+	}
+}

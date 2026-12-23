@@ -167,8 +167,8 @@ func (m *Model) handleExecuteResult(message executeResultMsg) tea.Cmd {
 
 	if message.input != "" {
 		m.submission = ""
-		if message.err == nil && strings.TrimSpace(m.composer.Value()) == message.input {
-			m.composer.Reset()
+		if message.err == nil {
+			m.composer.Accepted(message.input)
 		}
 	}
 
