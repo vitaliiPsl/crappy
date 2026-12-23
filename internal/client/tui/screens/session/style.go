@@ -20,5 +20,6 @@ var (
 	headerStyle         = lipgloss.NewStyle().Foreground(theme.Default.Subtle).MarginBottom(headerMarginBottom)
 	errorStyle          = lipgloss.NewStyle().Foreground(theme.Default.Error)
 	workingStyle        = lipgloss.NewStyle().Foreground(theme.Default.Primary)
+	statusDetailStyle   = lipgloss.NewStyle().Foreground(theme.Default.Subtle)
 	noticeStyle         = lipgloss.NewStyle().Foreground(theme.Default.Warning)
 )

@@ -59,7 +59,7 @@ func (m *Model) applyPromptEvent(value event.Event) tea.Cmd {
 func (m *Model) removePrompt(requestID string) tea.Cmd {
 	command := m.prompt.Remove(requestID)
 	if !m.prompt.Active() {
-		return m.composer.Focus()
+		return tea.Batch(m.composer.Focus(), m.updateSpinner(m.spinner.Tick()))
 	}
 
 	return command

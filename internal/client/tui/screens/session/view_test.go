@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
@@ -78,6 +80,28 @@ func TestViewFitsWindowWithContext(t *testing.T) {
 				t.Fatalf("long workdir is missing its suffix: %q", view)
 			}
 		})
+	}
+}
+
+func TestRunningViewKeepsDetailsWhenToolNameIsLong(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	screen.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	screen.applyExecution(execution.Record{ID: "run", Status: execution.Running})
+	screen.applyExecution(execution.Record{ID: "next", Status: execution.Queued})
+	screen.startedAt = time.Now()
+
+	call := kit.NewToolCall("1", "read_"+strings.Repeat("file", 12), nil)
+	screen.transcript.Append("run", kit.NewModelMessage(kit.NewToolCallContent(call)))
+
+	status := ansi.Strip(screen.statusView())
+	if !strings.Contains(status, "Running read") || !strings.Contains(status, "… · ") || !strings.HasSuffix(status, "s · 1 queued") {
+		t.Fatalf("status = %q", status)
+	}
+
+	if lipgloss.Height(status) != 1 || lipgloss.Width(status) > screen.contentWidth() {
+		t.Fatalf("status does not fit on one line: %q", status)
 	}
 }
 

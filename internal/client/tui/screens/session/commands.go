@@ -61,6 +61,12 @@ type eventMsg struct {
 
 func (eventMsg) Broadcast() {}
 
+type spinnerMsg struct {
+	tick tea.Msg
+}
+
+func (spinnerMsg) Broadcast() {}
+
 type createdMsg struct {
 	target    *Model
 	sessionID string
@@ -151,6 +157,23 @@ func (m *Model) waitForEvent() tea.Cmd {
 			err:    subscription.Err(),
 			open:   open,
 		}
+	}
+}
+
+func (m *Model) updateSpinner(tick tea.Msg) tea.Cmd {
+	if !m.running() || m.prompt.Active() || m.subscription == nil || m.ctx.Err() != nil {
+		return nil
+	}
+
+	var next tea.Cmd
+
+	m.spinner, next = m.spinner.Update(tick)
+	if next == nil {
+		return nil
+	}
+
+	return func() tea.Msg {
+		return spinnerMsg{tick: next()}
 	}
 }
 

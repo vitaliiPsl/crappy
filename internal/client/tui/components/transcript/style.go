@@ -27,8 +27,7 @@ var (
 	toolSuccessStyle = toolBaseStyle.BorderForeground(theme.Default.Success)
 	toolErrorStyle   = toolBaseStyle.BorderForeground(theme.Default.Error)
 
-	compactionStyle        = lipgloss.NewStyle().Foreground(theme.Default.Muted)
-	compactionPendingStyle = lipgloss.NewStyle().Foreground(theme.Default.Primary)
+	compactionStyle = lipgloss.NewStyle().Foreground(theme.Default.Muted)
 
 	emptyTitleStyle = lipgloss.NewStyle().Foreground(theme.Default.Primary).Bold(true)
 	emptyTextStyle  = lipgloss.NewStyle().Foreground(theme.Default.Subtle)

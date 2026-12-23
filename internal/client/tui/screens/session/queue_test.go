@@ -45,7 +45,7 @@ func TestQueueTracksSelectionAndKeepsCancelledRequestsOutOfTranscript(t *testing
 		t.Fatal("queue cancellation changed the active execution or lost selection")
 	}
 
-	if status := strings.TrimSpace(ansi.Strip(screen.statusView())); status != "Working… · 1 queued" {
+	if status := ansi.Strip(screen.statusView()); !strings.HasSuffix(status, "Working · 1 queued") {
 		t.Fatalf("running status = %q", status)
 	}
 
@@ -264,9 +264,10 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 
-	_, next := screen.Update(screen.subscribe()())
+	screen.Update(screen.subscribe()())
+
 	for range 3 {
-		_, next = screen.Update(next())
+		screen.Update(screen.waitForEvent()())
 	}
 
 	if status := strings.TrimSpace(ansi.Strip(screen.statusView())); status != "Interrupted · 1 queued · /resume to continue" {
@@ -289,7 +290,7 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	_, next = screen.Update(next())
+	screen.Update(screen.waitForEvent()())
 	screen.submit("/queue")
 
 	if !strings.Contains(screen.View().Content, "second task") {
@@ -300,7 +301,8 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 	_, command = screen.Update(command())
 	screen.Update(command())
 
-	_, next = screen.Update(next())
+	screen.Update(screen.waitForEvent()())
+
 	if len(screen.queueEntries()) != 0 || !screen.running() {
 		t.Fatal("cancelling queued work changed the running execution")
 	}
@@ -309,7 +311,7 @@ func TestQueueRestoresResumesAndCancelsThroughAssistant(t *testing.T) {
 	_, command = screen.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	screen.Update(command())
 	screen.Update(wait())
-	screen.Update(next())
+	screen.Update(screen.waitForEvent()())
 
 	if screen.running() || len(screen.pending) != 0 {
 		t.Fatal("cancelled executions remain pending")

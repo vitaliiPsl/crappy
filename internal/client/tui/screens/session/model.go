@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
@@ -61,6 +63,8 @@ type Model struct {
 
 	sessionUsage kit.Usage
 	model        service.ModelSelection
+	startedAt    time.Time
+	spinner      spinner.Model
 
 	transcript transcript.Model
 	composer   composer.Model
@@ -79,6 +83,7 @@ func New(ctx context.Context, services Services, sessionID string) *Model {
 		services:   services,
 		sessionID:  sessionID,
 		loading:    make(map[string]bool),
+		spinner:    spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		transcript: transcript.New(),
 		prompt:     promptview.New(),
 		queue:      queueview.New(),
@@ -120,6 +125,8 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleSubscribed(message)
 	case eventMsg:
 		return m, m.handleEvent(message)
+	case spinnerMsg:
+		return m, m.updateSpinner(message.tick)
 	case createdMsg:
 		return m, m.handleCreated(message)
 	case executeResultMsg:

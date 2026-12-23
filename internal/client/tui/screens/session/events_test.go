@@ -4,9 +4,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
@@ -14,10 +16,100 @@ import (
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
+	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
+
+func TestRunningFeedbackSurvivesReplayAndResetsOnResume(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		screen := New(t.Context(), Services{}, "session")
+		defer screen.Close()
+
+		screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+
+		running := executionEvent(t, execution.EntryType, "run", execution.Record{Status: execution.Running})
+		stream := event.NewSubscription(t.Context())
+		stream.Start(0, []entry.Entry{{
+			ID: 1, ExecutionID: "run", Type: running.Type, Payload: running.Payload,
+			CreatedAt: time.Now().Add(-92 * time.Second),
+		}})
+		screen.subscription = stream
+
+		tick := screen.applyEvent(<-stream.Events())
+
+		before := ansi.Strip(screen.statusView())
+		if !strings.HasSuffix(before, "Working · 1m 32s") {
+			t.Fatalf("replayed status = %q", before)
+		}
+
+		frame := tick()
+		if _, ok := frame.(navigation.BroadcastMessage); !ok {
+			t.Fatal("spinner would stop when opening another screen")
+		}
+
+		_, next := screen.Update(frame)
+		if next == nil || ansi.Strip(screen.statusView()) == before {
+			t.Fatal("spinner did not advance")
+		}
+
+		screen.applyEvent(executionEvent(t, execution.EntryType, "run", execution.Record{Status: execution.Interrupted}))
+
+		running.CreatedAt = time.Now()
+		resumed := screen.applyEvent(running)
+
+		if status := ansi.Strip(screen.statusView()); !strings.HasSuffix(status, "Working · 0s") {
+			t.Fatalf("resumed status = %q", status)
+		}
+
+		if _, command := screen.Update(next()); command != nil {
+			t.Fatal("stale tick started another spinner after resume")
+		}
+
+		screen.applyEvent(executionEvent(t, execution.EntryType, "run", execution.Record{Status: execution.Completed}))
+
+		if _, command := screen.Update(resumed()); command != nil {
+			t.Fatal("spinner continued after completion")
+		}
+	})
+}
+
+func TestCompletedDurationStaysWithItsResponse(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	apply := func(id string, status execution.Status, at time.Time) {
+		t.Helper()
+
+		value := executionEvent(t, execution.EntryType, id, execution.Record{Status: status})
+		value.CreatedAt = at
+		screen.applyEvent(value)
+	}
+
+	apply("first", execution.Running, start.Add(-time.Hour))
+	apply("first", execution.Interrupted, start.Add(-time.Minute))
+	apply("first", execution.Running, start)
+	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "first", kit.NewModelMessage(kit.NewTextContent("Done"))))
+	apply("first", execution.Completed, start.Add(92*time.Second))
+	apply("second", execution.Running, start.Add(5*time.Minute))
+	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "second", kit.NewUserMessage(kit.NewTextContent("Next"))))
+	apply("second", execution.Failed, start.Add(6*time.Minute))
+
+	view := ansi.Strip(screen.View().Content)
+	answer := strings.Index(view, "Done")
+	duration := strings.Index(view, "Worked for 1m 32s")
+	next := strings.Index(view, "Next")
+
+	if answer < 0 || duration <= answer || next <= duration || strings.Count(view, "Worked for") != 1 {
+		t.Fatalf("unexpected execution durations: %q", view)
+	}
+}
 
 func TestUsageRebuildsFromJournal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -68,14 +160,10 @@ func TestUsageRebuildsFromJournal(t *testing.T) {
 
 	for range 2 {
 		screen := New(ctx, Services{Sessions: service.NewSessions(h, storage.SessionStore())}, opened.ID())
-		_, next := screen.Update(screen.subscribe()())
+		screen.Update(screen.subscribe()())
 
 		for range records {
-			if next == nil {
-				t.Fatal("journal replay stopped before all entries were received")
-			}
-
-			_, next = screen.Update(next())
+			screen.Update(screen.waitForEvent()())
 		}
 
 		screen.Close()

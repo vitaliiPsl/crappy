@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
 )
@@ -20,6 +21,8 @@ type Event struct {
 
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
+
+	CreatedAt time.Time `json:"created_at,omitzero"`
 }
 
 func (e Event) clone() Event {
@@ -34,8 +37,9 @@ func FromEntry(value entry.Entry) Event {
 		SessionID:   value.SessionID,
 		ExecutionID: value.ExecutionID,
 
-		Type:    value.Type,
-		Payload: append(json.RawMessage(nil), value.Payload...),
+		Type:      value.Type,
+		Payload:   append(json.RawMessage(nil), value.Payload...),
+		CreatedAt: value.CreatedAt,
 	}
 }
 

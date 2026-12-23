@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -15,7 +16,7 @@ import (
 
 const (
 	errorPrefix        = "Error: "
-	workingLabel       = "Working…"
+	workingLabel       = "Working"
 	interruptedLabel   = "Interrupted"
 	cancelledLabel     = "Cancelled"
 	sectionSeparator   = "\n"
@@ -166,20 +167,17 @@ func (m *Model) statusView() string {
 		return errorStyle.Width(m.contentWidth()).Render(errorPrefix + m.notice.message)
 	}
 
-	label := ""
-	style := workingStyle
-
-	queued := m.queuedCount()
 	if m.prompt.Active() {
 		return ""
-	} else if m.running() {
-		label = workingLabel
-		if queued > 0 {
-			label += fmt.Sprintf(" · %d queued", queued)
-		}
-	} else if len(m.pending) > 0 {
-		style = noticeStyle
+	}
 
+	if m.running() {
+		return m.runningView()
+	}
+
+	label := ""
+	if len(m.pending) > 0 {
+		queued := m.queuedCount()
 		if m.pending[0].Status == execution.Interrupted {
 			label = interruptedLabel
 			if queued > 0 {
@@ -190,17 +188,36 @@ func (m *Model) statusView() string {
 		} else {
 			label = fmt.Sprintf("%d queued · /resume to start", queued)
 		}
-	}
-
-	if label == "" && m.notice.kind == noticeCancelled {
-		label, style = cancelledLabel, noticeStyle
-	}
-
-	if label == "" {
+	} else if m.notice.kind == noticeCancelled {
+		label = cancelledLabel
+	} else {
 		return ""
 	}
 
-	return style.Width(m.contentWidth()).Render(ansi.Truncate(label, m.contentWidth(), "…"))
+	return noticeStyle.Width(m.contentWidth()).Render(ansi.Truncate(label, m.contentWidth(), "…"))
+}
+
+func (m *Model) runningView() string {
+	details := ""
+	if !m.startedAt.IsZero() {
+		details += " · " + report.Duration(time.Since(m.startedAt))
+	}
+
+	if queued := m.queuedCount(); queued > 0 {
+		details += fmt.Sprintf(" · %d queued", queued)
+	}
+
+	prefix := m.spinner.View() + " "
+	activity := cmp.Or(m.transcript.Activity(), workingLabel)
+
+	available := m.contentWidth() - ansi.StringWidth(prefix+details)
+	if available >= ansi.StringWidth(workingLabel) {
+		activity = ansi.Truncate(activity, available, "…")
+	}
+
+	line := workingStyle.Render(prefix+activity) + statusDetailStyle.Render(details)
+
+	return ansi.Truncate(line, m.contentWidth(), "…")
 }
 
 func (m *Model) contentWidth() int {

@@ -52,7 +52,13 @@ func TestPromptReplayAndExecutionInterruption(t *testing.T) {
 	screen := New(t.Context(), Services{}, "session")
 	defer screen.Close()
 
+	screen.applyEvent(executionEvent(t, execution.EntryType, request.ExecutionID, execution.Record{Status: execution.Running}))
 	screen.applyEvent(executionEvent(t, interaction.RequestedEntryType, request.ExecutionID, request))
+
+	if status := screen.statusView(); status != "" {
+		t.Fatalf("question did not replace the running status: %q", status)
+	}
+
 	screen.applyEvent(executionEvent(t, interaction.AnsweredEntryType, request.ExecutionID, interaction.Response{
 		RequestID: request.ID, Answer: interaction.Answer{Text: "Friday"},
 	}))

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
@@ -19,6 +20,7 @@ func TestFromEntry(t *testing.T) {
 		ExecutionID: "execution-1",
 		Type:        "test.entry",
 		Payload:     payload,
+		CreatedAt:   time.Now().UTC(),
 	}
 
 	got := event.FromEntry(stored)
@@ -30,6 +32,7 @@ func TestFromEntry(t *testing.T) {
 		ExecutionID: "execution-1",
 		Type:        "test.entry",
 		Payload:     json.RawMessage(`{"value":1}`),
+		CreatedAt:   stored.CreatedAt,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("event.FromEntry() = %#v, want %#v", got, want)
@@ -55,5 +58,9 @@ func TestTransientEventOmitsDurableFields(t *testing.T) {
 
 	if _, ok := fields["entry_id"]; ok {
 		t.Fatalf("encoded transient event contains entry_id: %s", encoded)
+	}
+
+	if _, ok := fields["created_at"]; ok {
+		t.Fatalf("encoded transient event contains created_at: %s", encoded)
 	}
 }

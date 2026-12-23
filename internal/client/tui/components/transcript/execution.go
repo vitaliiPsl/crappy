@@ -1,11 +1,16 @@
 package transcript
 
 import (
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 )
 
 type executionStatus int
@@ -17,11 +22,12 @@ const (
 )
 
 type execution struct {
-	id     string
-	items  []item
-	tools  map[string]*toolUse
-	stream stream
-	status executionStatus
+	id      string
+	items   []item
+	tools   map[string]*toolUse
+	stream  stream
+	status  executionStatus
+	elapsed time.Duration
 
 	rendered string
 	width    int
@@ -77,10 +83,45 @@ func (e *execution) appendCompaction(generated compaction.Compaction) {
 	e.items = append(e.items, item{compaction: &generated})
 }
 
-func (e *execution) finish() {
+func (e *execution) finish(elapsed time.Duration) {
 	e.stream.reset()
 	e.status = executionFinished
+	e.elapsed = elapsed
 	e.width = 0
+}
+
+func (e *execution) activity() string {
+	switch e.status {
+	case executionFinished:
+		return ""
+	case executionCompacting:
+		return "Compacting context"
+	}
+
+	if e.stream.active >= 0 {
+		switch e.stream.content[e.stream.active].Type {
+		case kit.ContentTypeThinking:
+			return "Thinking"
+		case kit.ContentTypeText:
+			return "Writing"
+		}
+	}
+
+	for _, message := range slices.Backward(e.items) {
+		if message.role != kit.RoleModel {
+			continue
+		}
+
+		for _, item := range message.content {
+			if item.tool != nil && item.tool.result == nil {
+				return "Running " + compactToolDetail(ansi.Strip(item.tool.call.Name))
+			}
+		}
+
+		break
+	}
+
+	return ""
 }
 
 func (e *execution) newItem(message kit.Message) (item, bool) {
@@ -145,12 +186,12 @@ func (e *execution) render(width int) string {
 		}
 	}
 
-	if e.status == executionCompacting {
-		sections = append(sections, renderPendingCompaction(width))
+	if e.status == executionFinished && e.elapsed > 0 {
+		footer := mutedStyle.Render("Worked for " + report.Duration(e.elapsed))
+		sections = append(sections, assistantStyle.Render(footer))
 	}
 
 	rendered := strings.Join(sections, sectionSeparator)
-
 	if e.status == executionFinished {
 		e.rendered = rendered
 		e.width = width

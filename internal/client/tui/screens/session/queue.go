@@ -8,15 +8,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/execution"
 )
 
-func (m *Model) applyExecution(record execution.Record) {
-	if record.Status.Terminal() || record.Status == execution.Interrupted {
-		m.prompt.Interrupt(record.ID)
-
-		if !m.prompt.Active() {
-			m.composer.Focus()
-		}
-	}
-
+func (m *Model) applyExecution(record execution.Record) execution.Status {
 	index := slices.IndexFunc(m.pending, func(pending execution.Record) bool { return pending.ID == record.ID })
 
 	var previous execution.Status
@@ -37,21 +29,23 @@ func (m *Model) applyExecution(record execution.Record) {
 
 	m.queue.SetEntries(m.queueEntries())
 
-	if record.Status == execution.Running {
-		if m.terminalErr == nil {
-			m.notice = notice{}
-		}
+	if record.Status == execution.Running && m.terminalErr == nil {
+		m.notice = notice{}
+	}
 
-		m.transcript.Start(record.ID)
-	} else if record.Status.Terminal() || record.Status == execution.Interrupted {
-		if previous == execution.Running {
-			m.transcript.Finish(record.ID)
+	if record.Status.Terminal() || record.Status == execution.Interrupted {
+		m.prompt.Interrupt(record.ID)
+
+		if !m.prompt.Active() {
+			m.composer.Focus()
 		}
 
 		if previous != execution.Queued {
 			m.notice = executionNotice(record)
 		}
 	}
+
+	return previous
 }
 
 func (m *Model) queueEntries() []execution.Record {

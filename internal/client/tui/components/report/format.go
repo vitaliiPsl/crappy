@@ -1,6 +1,9 @@
 package report
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 func Tokens(tokens int64) string {
 	switch {
@@ -19,4 +22,21 @@ func Count(count int, noun string) string {
 	}
 
 	return fmt.Sprintf("%d %ss", count, noun)
+}
+
+func Duration(elapsed time.Duration) string {
+	if elapsed > 0 && elapsed < time.Second {
+		return "<1s"
+	}
+
+	seconds := max(0, int(elapsed/time.Second))
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+
+	if seconds < 3600 {
+		return fmt.Sprintf("%dm %ds", seconds/60, seconds%60)
+	}
+
+	return fmt.Sprintf("%dh %dm", seconds/3600, seconds/60%60)
 }

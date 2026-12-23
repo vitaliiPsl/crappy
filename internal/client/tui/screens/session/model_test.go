@@ -227,11 +227,14 @@ func TestMouseWheelScrollsTranscript(t *testing.T) {
 }
 
 func TestCompactionEventsUpdateTranscript(t *testing.T) {
-	model := New(context.Background(), Services{}, "session-1")
+	model := New(t.Context(), Services{}, "session-1")
+	defer model.Close()
+
 	model.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	model.applyEvent(executionEvent(t, execution.EntryType, "execution-1", execution.Record{Status: execution.Running}))
 	model.applyEvent(event.Event{Type: compaction.StartedEventType, ExecutionID: "execution-1"})
 
-	if view := model.View().Content; !strings.Contains(view, "Compacting context") {
+	if view := model.View().Content; strings.Count(view, "Compacting context") != 1 {
 		t.Fatalf("view = %q, want pending compaction", view)
 	}
 

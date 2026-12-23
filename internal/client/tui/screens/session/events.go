@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -66,7 +67,24 @@ func (m *Model) applyEvent(value event.Event) tea.Cmd {
 		}
 
 		record.ID = value.ExecutionID
-		m.applyExecution(record)
+		previous := m.applyExecution(record)
+
+		if record.Status == execution.Running {
+			m.startedAt = value.CreatedAt
+			m.transcript.Start(record.ID)
+
+			return m.updateSpinner(m.spinner.Tick())
+		}
+
+		if previous == execution.Running && (record.Status.Terminal() || record.Status == execution.Interrupted) {
+			var elapsed time.Duration
+
+			if record.Status == execution.Completed && !m.startedAt.IsZero() && value.CreatedAt.After(m.startedAt) {
+				elapsed = value.CreatedAt.Sub(m.startedAt)
+			}
+
+			m.transcript.Finish(record.ID, elapsed)
+		}
 	}
 
 	return nil

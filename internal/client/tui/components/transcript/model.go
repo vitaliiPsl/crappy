@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -43,9 +44,12 @@ func (m *Model) Update(message tea.Msg) tea.Cmd {
 }
 
 func (m *Model) View() string {
+	if m.view != "" {
+		return m.view
+	}
+
 	if content := m.render(); content != m.content {
 		m.content = content
-		m.view = ""
 
 		follow := m.viewport.AtBottom()
 		m.viewport.SetContent(content)
@@ -55,11 +59,17 @@ func (m *Model) View() string {
 		}
 	}
 
-	if m.view == "" {
-		m.view = m.viewport.View()
-	}
+	m.view = m.viewport.View()
 
 	return m.view
+}
+
+func (m *Model) Activity() string {
+	if m.lastExecution == nil {
+		return ""
+	}
+
+	return m.lastExecution.activity()
 }
 
 func (m *Model) SetSize(width, height int) {
@@ -78,35 +88,38 @@ func (m *Model) SetSize(width, height int) {
 }
 
 func (m *Model) Start(executionID string) {
-	m.execution(executionID).status = executionRunning
+	m.editExecution(executionID).status = executionRunning
 }
 
 func (m *Model) Append(executionID string, message kit.Message) {
-	m.execution(executionID).append(message)
+	m.editExecution(executionID).append(message)
 }
 
 // AppendCommand appends styled TUI output; callers must sanitize external text.
 func (m *Model) AppendCommand(name, output string) {
 	m.blocks = append(m.blocks, newCommandOutput(name, output))
+	m.view = ""
 }
 
 func (m *Model) Apply(executionID string, event kit.AgentEvent) {
-	m.execution(executionID).apply(event)
+	m.editExecution(executionID).apply(event)
 }
 
 func (m *Model) StartCompaction(executionID string) {
-	m.execution(executionID).startCompaction()
+	m.editExecution(executionID).startCompaction()
 }
 
 func (m *Model) AppendCompaction(executionID string, generated compaction.Compaction) {
-	m.execution(executionID).appendCompaction(generated)
+	m.editExecution(executionID).appendCompaction(generated)
 }
 
-func (m *Model) Finish(executionID string) {
-	m.execution(executionID).finish()
+func (m *Model) Finish(executionID string, elapsed time.Duration) {
+	m.editExecution(executionID).finish(elapsed)
 }
 
-func (m *Model) execution(id string) *execution {
+func (m *Model) editExecution(id string) *execution {
+	m.view = ""
+
 	if m.lastExecution != nil && m.lastExecution.id == id {
 		return m.lastExecution
 	}

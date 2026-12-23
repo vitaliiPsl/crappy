@@ -24,6 +24,38 @@ func TestDurableMessageReplacesStream(t *testing.T) {
 	}
 }
 
+func TestActivityFollowsStreamAndCommittedToolCalls(t *testing.T) {
+	model := New()
+	check := func(want string) {
+		t.Helper()
+
+		if got := model.Activity(); got != want {
+			t.Fatalf("activity = %q, want %q", got, want)
+		}
+	}
+
+	check("")
+	model.Start("run")
+	model.Apply("run", kit.NewAgentContentStartedEvent(kit.NewThinkingContent("1", "", "")))
+	check("Thinking")
+	model.Apply("run", kit.NewAgentContentDeltaEvent(kit.NewTextContent("Checking")))
+	check("Writing")
+	model.Apply("run", kit.NewAgentContentDoneEvent(kit.NewTextContent("Checking")))
+	check("")
+
+	first := kit.NewToolCall("1", "bash", nil)
+	second := kit.NewToolCall("2", "read", nil)
+
+	model.Apply("run", kit.NewAgentContentStartedEvent(kit.NewToolCallContent(first)))
+	check("")
+	model.Append("run", kit.NewModelMessage(kit.NewToolCallContent(first), kit.NewToolCallContent(second)))
+	check("Running bash")
+	model.Append("run", kit.NewToolMessage(kit.NewToolResultContent(kit.NewToolResult(first, kit.ToolOutput{}, nil))))
+	check("Running read")
+	model.Append("run", kit.NewToolMessage(kit.NewToolResultContent(kit.NewToolResult(second, kit.ToolOutput{}, nil))))
+	check("")
+}
+
 func TestToolCallAndResultRenderTogether(t *testing.T) {
 	call := kit.NewToolCall("call-1", "bash", map[string]any{"command": "go test ./..."})
 	result := kit.NewToolResult(call, kit.ToolOutput{}, nil)
@@ -43,7 +75,7 @@ func TestFinishedExecutionCachesItsRender(t *testing.T) {
 	model.SetSize(80, 20)
 	model.Start("execution-1")
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
-	model.Finish("execution-1")
+	model.Finish("execution-1", 0)
 
 	_ = model.View()
 
@@ -85,7 +117,7 @@ func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
 	model.SetSize(80, 20)
 	model.Start("work")
 	model.Append("work", kit.NewUserMessage(kit.NewTextContent("original task")))
-	model.Finish("work")
+	model.Finish("work", 0)
 	_ = model.View()
 
 	model.Start("work")
@@ -97,7 +129,7 @@ func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
 	}
 
 	model.Append("work", kit.NewModelMessage(kit.NewTextContent("resumed response")))
-	model.Finish("work")
+	model.Finish("work", 0)
 
 	if view := model.View(); !strings.Contains(view, "resumed response") {
 		t.Fatalf("completing resumed work hid its durable response: %q", view)
@@ -123,7 +155,7 @@ func TestFinishDiscardsStreamedOutput(t *testing.T) {
 		t.Fatalf("view = %q, want streamed output while running", model.View())
 	}
 
-	model.Finish("execution-1")
+	model.Finish("execution-1", 0)
 
 	if strings.Contains(model.View(), "PARTIAL") {
 		t.Fatalf("view = %q, want streamed output discarded", model.View())
@@ -140,7 +172,7 @@ func TestExecutionsAreSeparate(t *testing.T) {
 
 	model.Start("execution-1")
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("first")))
-	model.Finish("execution-1")
+	model.Finish("execution-1", 0)
 
 	model.Start("execution-2")
 	model.Append("execution-2", kit.NewUserMessage(kit.NewTextContent("second")))
@@ -155,13 +187,13 @@ func TestExecutionsAreSeparate(t *testing.T) {
 	}
 }
 
-func TestCompactionRendersPendingThenCompacted(t *testing.T) {
+func TestCompactionActivityAndResult(t *testing.T) {
 	model := New()
 	model.SetSize(80, 20)
 	model.StartCompaction("execution-1")
 
-	if view := model.View(); !strings.Contains(view, compactionPendingLabel) {
-		t.Fatalf("view = %q, want pending compaction", view)
+	if activity := model.Activity(); activity != "Compacting context" {
+		t.Fatalf("pending activity = %q", activity)
 	}
 
 	model.AppendCompaction("execution-1", compaction.Compaction{
@@ -176,7 +208,7 @@ func TestCompactionRendersPendingThenCompacted(t *testing.T) {
 	})
 
 	view := model.View()
-	if strings.Contains(view, compactionPendingLabel) ||
+	if model.Activity() != "" ||
 		!strings.Contains(view, compactionLabel) ||
 		!strings.Contains(view, "120.4k → 850 tokens") ||
 		!strings.Contains(view, "kept 3 messages") {
@@ -188,10 +220,10 @@ func TestFinishClearsPendingCompaction(t *testing.T) {
 	model := New()
 	model.SetSize(80, 20)
 	model.StartCompaction("execution-1")
-	model.Finish("execution-1")
+	model.Finish("execution-1", 0)
 
-	if view := model.View(); strings.Contains(view, compactionPendingLabel) {
-		t.Fatalf("view = %q, want no pending compaction after finish", view)
+	if activity := model.Activity(); activity != "" {
+		t.Fatalf("activity after finish = %q", activity)
 	}
 }
 
@@ -208,7 +240,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 	}
 
 	model.Append("execution-1", kit.NewModelMessage(kit.NewTextContent("complete")))
-	model.Finish("execution-1")
+	model.Finish("execution-1", 0)
 	model.AppendCommand("context", "Current context")
 	model.Append("execution-2", kit.NewUserMessage(kit.NewTextContent("follow up")))
 

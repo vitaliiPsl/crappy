@@ -10,14 +10,9 @@ import (
 )
 
 const (
-	compactionPendingLabel = "Compacting context…"
-	compactionLabel        = "Context compacted"
-	compactionRule         = "─"
+	compactionLabel = "Context compacted"
+	compactionRule  = "─"
 )
-
-func renderPendingCompaction(width int) string {
-	return renderDivider(compactionPendingLabel, compactionPendingStyle, width)
-}
 
 func renderCompaction(generated compaction.Compaction, width int) string {
 	label := fmt.Sprintf(
@@ -28,10 +23,6 @@ func renderCompaction(generated compaction.Compaction, width int) string {
 		retainedLabel(len(generated.Retained)),
 	)
 
-	return renderDivider(label, compactionStyle, width)
-}
-
-func renderDivider(label string, style lipgloss.Style, width int) string {
 	width = max(width-assistantStyle.GetHorizontalFrameSize(), 1)
 	label = " " + label + " "
 
@@ -40,7 +31,7 @@ func renderDivider(label string, style lipgloss.Style, width int) string {
 
 	divider := strings.Repeat(compactionRule, left) + label + strings.Repeat(compactionRule, fill-left)
 
-	return assistantStyle.Render(style.Render(divider))
+	return assistantStyle.Render(compactionStyle.Render(divider))
 }
 
 func retainedLabel(retained int) string {
