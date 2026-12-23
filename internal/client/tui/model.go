@@ -4,7 +4,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
-	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
@@ -26,22 +25,15 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := message.(tea.KeyPressMsg); ok {
-		switch key.String() {
-		case "ctrl+c":
-			m.navigator.Close()
+	if key, ok := message.(tea.KeyPressMsg); ok && key.String() == "ctrl+c" {
+		m.navigator.Close()
 
-			return m, tea.Quit
-		case "ctrl+p":
-			current := m.navigator.Current()
-
-			return m.updateNavigator(navigation.Toggle(routes.Sessions(
-				current.Param(routes.ParamSessionID),
-			)))
-		}
+		return m, tea.Quit
 	}
 
-	return m.updateNavigator(message)
+	_, command := m.navigator.Update(message)
+
+	return m, command
 }
 
 func (m model) View() tea.View {
@@ -51,10 +43,4 @@ func (m model) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 
 	return view
-}
-
-func (m model) updateNavigator(message tea.Msg) (tea.Model, tea.Cmd) {
-	_, command := m.navigator.Update(message)
-
-	return m, command
 }

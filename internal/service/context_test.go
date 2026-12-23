@@ -71,7 +71,7 @@ func TestContextInspectsEffectiveInputsWithoutExecution(t *testing.T) {
 		t.Fatalf("inspection created a session: %v, %v", records, err)
 	}
 
-	created, err := sessions.Create(ctx, "")
+	created, err := sessions.Create(ctx, CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

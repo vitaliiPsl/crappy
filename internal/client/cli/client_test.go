@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/client"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
@@ -60,6 +62,56 @@ func TestClientRunsSession(t *testing.T) {
 				t.Fatalf("output = %q, want exactly one complete agent response", got)
 			}
 		})
+	}
+}
+
+func TestClientCreatesSessionOnFirstMessage(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	storage, err := jsonl.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	executor := execution.Func(func(context.Context, execution.ExecuteParams) error { return nil })
+	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, executor))
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+
+	sessions := service.NewSessions(h, storage.SessionStore())
+	run := func(id, input string) {
+		t.Helper()
+
+		if err := New(sessions, id, strings.NewReader(input), io.Discard).Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run("", "  \n")
+
+	if records, err := sessions.List(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("sessions after blank input = %+v, %v", records, err)
+	}
+
+	run("", "\nReview   the code\nFollow up\n")
+
+	records, err := sessions.List(ctx)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("sessions after two messages = %+v, %v", records, err)
+	}
+
+	id := records[0].ID
+	run(id, "Continue\n")
+
+	record, err := sessions.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metadata, err := service.SessionMetadata(record)
+	if err != nil || metadata[client.SessionTitleKey] != "Review the code" {
+		t.Fatalf("resumed metadata = %+v, %v", metadata, err)
 	}
 }
 

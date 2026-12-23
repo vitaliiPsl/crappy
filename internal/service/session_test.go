@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"os"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/vitaliipsl/crappy/harness"
@@ -80,7 +83,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := sessions.Create(ctx, "")
+	first, err := sessions.Create(ctx, CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +104,7 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 
 	assertSessionWorkdir(t, resumed, firstDirectory)
 
-	second, err := sessions.Create(ctx, "")
+	second, err := sessions.Create(ctx, CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +151,63 @@ func TestSessionPersistsWorkdirAtCreationAndPreservesItOnResume(t *testing.T) {
 
 		assertSessionWorkdir(t, record, test.workdir)
 	}
+}
+
+func TestSessionUpdateMergesMetadataAtomically(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	store, err := jsonl.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := harness.New(store)
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+
+	sessions := NewSessions(h, store.SessionStore())
+	directory := t.TempDir()
+
+	record, err := sessions.Create(ctx, CreateSessionRequest{Directory: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sessions.Update(ctx, record.ID, UpdateSessionRequest{}); !errors.Is(err, ErrEmptySessionUpdate) {
+		t.Fatalf("empty update = %v", err)
+	}
+
+	update := UpdateSessionRequest{Metadata: map[string]string{"label": "first"}}
+	if err := sessions.Update(ctx, "missing", update); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("missing session = %v", err)
+	}
+
+	want := map[string]string{"label": "Release  notes", "color": "blue", "description": "", workdir.StateKey: "/other"}
+
+	var group sync.WaitGroup
+	for key, value := range want {
+		group.Go(func() {
+			request := UpdateSessionRequest{Metadata: map[string]string{key: value}}
+			if err := sessions.Update(ctx, record.ID, request); err != nil {
+				t.Errorf("update %q: %v", key, err)
+			}
+		})
+	}
+
+	group.Wait()
+
+	got, err := sessions.Get(ctx, record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metadata, err := SessionMetadata(got)
+	if err != nil || !maps.Equal(metadata, want) {
+		t.Fatalf("metadata = %+v, %v, want %+v", metadata, err, want)
+	}
+
+	assertSessionWorkdir(t, got, directory)
 }
 
 func assertSessionWorkdir(t *testing.T, record state.Record, want string) {

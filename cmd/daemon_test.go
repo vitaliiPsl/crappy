@@ -21,6 +21,7 @@ import (
 	"github.com/vitaliipsl/crappy/internal/memory"
 	"github.com/vitaliipsl/crappy/internal/model"
 	"github.com/vitaliipsl/crappy/internal/schedule"
+	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/settings"
 	"github.com/vitaliipsl/crappy/internal/tools"
 
@@ -40,7 +41,7 @@ func TestServeExposesAssistantOverSocket(t *testing.T) {
 		t.Fatalf("daemon files appeared as conversations: %+v, %v", sessions, err)
 	}
 
-	session, err := client.Sessions.Create(ctx, "")
+	session, err := client.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestServeRunsScheduledWorkWithoutConnectedClient(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"status\":\"completed\",\"output\":[%s]}}\n\n", output)
 	}))
 
-	session, err := client.Sessions.Create(ctx, "")
+	session, err := client.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

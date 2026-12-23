@@ -124,7 +124,7 @@ func TestContextCommandShowsLocalSnapshotsWhileExecutionIsActive(t *testing.T) {
 	sessions := service.NewSessions(h, storage.SessionStore())
 	inspector := service.NewContextInspector(h, storage.EntryStore(), agents, token.NewCharacterEstimator())
 
-	created, err := sessions.Create(ctx, "")
+	created, err := sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestCompactCommandUsesNormalExecutionLifecycle(t *testing.T) {
 		t.Fatalf("compaction created an empty session: %+v, %v", records, err)
 	}
 
-	created, err := sessions.Create(ctx, "")
+	created, err := sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

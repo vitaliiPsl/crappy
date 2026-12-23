@@ -52,6 +52,7 @@ func (h *Handler) registerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /sessions", h.createSession)
 	mux.HandleFunc("GET /sessions/{session}", h.getSession)
 	mux.HandleFunc("GET /sessions", h.listSessions)
+	mux.HandleFunc("PATCH /sessions/{session}", h.updateSession)
 	mux.HandleFunc("DELETE /sessions/{session}", h.deleteSession)
 
 	mux.HandleFunc("POST /sessions/{session}/execute", h.execute)

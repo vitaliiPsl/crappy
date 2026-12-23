@@ -20,7 +20,7 @@ import (
 )
 
 type Sessions interface {
-	Create(context.Context, string) (state.Record, error)
+	Create(context.Context, service.CreateSessionRequest) (state.Record, error)
 	Get(context.Context, string) (state.Record, error)
 	Execute(context.Context, string, ...kit.Content) (string, error)
 	Steer(context.Context, string, ...kit.Content) error
@@ -165,6 +165,10 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, m.transcript.Update(message)
 	case tea.KeyPressMsg:
+		if message.String() == "ctrl+p" {
+			return m, m.showSessions()
+		}
+
 		if m.queue.Opened() {
 			command := m.queue.Update(message)
 			if !m.queue.Opened() {

@@ -4,38 +4,47 @@ import (
 	"context"
 	"errors"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/client"
+	"github.com/vitaliipsl/crappy/internal/service"
 )
 
-var errCurrentSession = errors.New("current session cannot be deleted")
+type mode int
 
 const (
-	previousSession = -1
-	nextSession     = 1
+	browse mode = iota
+	rename
+	confirmDelete
+)
+
+var (
+	errCurrentSession = errors.New("current session cannot be deleted")
+	errEmptyTitle     = errors.New("session title cannot be empty")
 )
 
 type Sessions interface {
 	List(context.Context) ([]state.Record, error)
+	Update(context.Context, string, service.UpdateSessionRequest) error
 	Delete(context.Context, string) error
 }
 
 type Model struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-
-	store Sessions
+	store  Sessions
 
 	currentID string
 	sessions  []state.Record
+	selected  int
 
-	selected int
-	offset   int
-	loading  bool
-	deleting bool
-	deleteID string
-	err      error
+	mode    mode
+	input   textinput.Model
+	loading bool
+	saving  bool
+	err     error
 
 	width  int
 	height int
@@ -44,12 +53,17 @@ type Model struct {
 func New(ctx context.Context, store Sessions, currentID string) *Model {
 	ctx, cancel := context.WithCancel(ctx)
 
+	input := textinput.New()
+	input.Prompt = "Rename  "
+	input.CharLimit = client.SessionTitleLimit
+
 	return &Model{
 		ctx:       ctx,
 		cancel:    cancel,
 		store:     store,
 		currentID: currentID,
 		loading:   true,
+		input:     input,
 	}
 }
 
@@ -60,15 +74,21 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
-		m.width = message.Width
-		m.height = message.Height
-		m.ensureVisible()
+		m.width, m.height = message.Width, message.Height
+		m.input.SetWidth(max(1, m.contentWidth()-len(m.input.Prompt)-1))
+		m.input.SetCursor(m.input.Position())
 	case loadedMsg:
-		m.applyLoaded(message)
-	case deletedMsg:
-		m.applyDeleted(message)
+		if message.target == m {
+			m.applyLoaded(message)
+		}
+	case savedMsg:
+		if message.target == m {
+			return m, m.applySaved(message)
+		}
 	case tea.KeyPressMsg:
-		return m, m.handleKey(message.String())
+		return m, m.handleKey(message)
+	default:
+		return m, m.editTitle(message)
 	}
 
 	return m, nil
@@ -82,80 +102,100 @@ func (m *Model) Close() {
 	m.cancel()
 }
 
-func (m *Model) handleKey(key string) tea.Cmd {
-	if m.deleteID != "" {
-		return m.handleDeleteKey(key)
-	}
-
-	switch key {
-	case "esc":
-		return back()
-	case "n":
-		return openNew()
-	case "d":
-		m.confirmDelete()
-	case "up", "k":
-		m.move(previousSession)
-	case "down", "j":
-		m.move(nextSession)
-	case "enter":
-		if m.selected < len(m.sessions) {
-			return open(m.sessions[m.selected].ID)
-		}
-	}
-
-	return nil
-}
-
-func (m *Model) handleDeleteKey(key string) tea.Cmd {
-	if m.deleting {
+func (m *Model) handleKey(key tea.KeyPressMsg) tea.Cmd {
+	if m.saving {
 		return nil
 	}
 
-	switch key {
-	case "enter":
-		m.deleting = true
-
-		return m.deleteSession(m.deleteID)
+	switch key.String() {
+	case "ctrl+p":
+		return back()
 	case "esc":
-		m.deleteID = ""
+		if m.mode == browse {
+			return back()
+		}
+
+		m.reset()
+
+		return nil
+	case "enter":
+		return m.accept()
+	}
+
+	if m.mode == rename {
+		return m.editTitle(key)
+	}
+
+	if m.mode == confirmDelete {
+		return nil
+	}
+
+	switch key.String() {
+	case "n":
+		return open("")
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
+	case "pgup":
+		m.move(-m.pageSize())
+	case "pgdown":
+		m.move(m.pageSize())
+	case "r", "d":
+		if m.loading || len(m.sessions) == 0 {
+			return nil
+		}
+
+		m.reset()
+
+		session := m.sessions[m.selected]
+		if key.String() == "r" {
+			m.mode = rename
+			m.input.SetValue(storedTitle(session))
+			m.input.CursorEnd()
+
+			return m.input.Focus()
+		}
+
+		if session.ID == m.currentID {
+			m.err = errCurrentSession
+
+			return nil
+		}
+
+		m.mode = confirmDelete
 	}
 
 	return nil
 }
 
-func (m *Model) confirmDelete() {
-	if m.selected >= len(m.sessions) {
-		return
+func (m *Model) accept() tea.Cmd {
+	if len(m.sessions) == 0 || m.loading {
+		return nil
 	}
 
-	sessionID := m.sessions[m.selected].ID
-	if sessionID == m.currentID {
-		m.err = errCurrentSession
+	session := m.sessions[m.selected]
+	switch m.mode {
+	case rename:
+		title := client.SessionTitle(m.input.Value())
+		if title == "" {
+			m.err = errEmptyTitle
 
-		return
+			return nil
+		}
+
+		m.saving = true
+
+		return m.renameSession(session.ID, title)
+	case confirmDelete:
+		m.saving = true
+
+		return m.deleteSession(session.ID)
 	}
 
-	m.err = nil
-	m.deleteID = sessionID
-}
-
-func (m *Model) move(delta int) {
-	if len(m.sessions) == 0 {
-		return
+	if session.ID == m.currentID {
+		return back()
 	}
 
-	m.selected = min(max(m.selected+delta, 0), len(m.sessions)-1)
-	m.ensureVisible()
-}
-
-func (m *Model) ensureVisible() {
-	visible := m.visibleRows()
-	if m.selected < m.offset {
-		m.offset = m.selected
-	}
-
-	if m.selected >= m.offset+visible {
-		m.offset = m.selected - visible + 1
-	}
+	return open(session.ID)
 }

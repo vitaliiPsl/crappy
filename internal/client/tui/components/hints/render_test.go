@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestRenderIncludesHintsAndFitsWidth(t *testing.T) {
@@ -19,5 +20,14 @@ func TestRenderIncludesHintsAndFitsWidth(t *testing.T) {
 
 	if width := lipgloss.Width(view); width != 40 {
 		t.Fatalf("Render() width = %d, want 40", width)
+	}
+}
+
+func TestRenderKeepsShortcutLabelsTogether(t *testing.T) {
+	view := Render(20, Hint{Key: "Enter", Label: "Open"}, Hint{Key: "Esc", Label: "Back"})
+
+	lines := strings.Split(ansi.Strip(view), "\n")
+	if len(lines) != 2 || strings.TrimSpace(lines[0]) != "Enter Open" || strings.TrimSpace(lines[1]) != "Esc Back" {
+		t.Fatalf("wrapped hints = %q", lines)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/vitaliipsl/crappy/internal/model"
 	"github.com/vitaliipsl/crappy/internal/prompt"
 	"github.com/vitaliipsl/crappy/internal/schedule"
+	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/settings"
 	"github.com/vitaliipsl/crappy/internal/tools"
 
@@ -139,7 +140,7 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 
 	app := runtime.Services()
 
-	opened, err := app.Sessions.Create(ctx, t.TempDir())
+	opened, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +254,7 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 
 	app := runtime.Services()
 
-	opened, err := app.Sessions.Create(ctx, t.TempDir())
+	opened, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +385,7 @@ func TestRuntimeLoadsMemoryAcrossFreshSessionsAndRestarts(t *testing.T) {
 
 		t.Cleanup(func() { _ = runtime.Shutdown(ctx) })
 
-		session, err := app.Sessions.Create(ctx, directory)
+		session, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: directory})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -520,7 +521,7 @@ func TestRuntimeSearchesSavedMemoriesAfterRestart(t *testing.T) {
 
 		t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
 
-		session, err := app.Sessions.Create(ctx, t.TempDir())
+		session, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -672,7 +673,7 @@ func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *te
 
 	app := runtime.Services()
 
-	opened, err := app.Sessions.Create(ctx, directory)
+	opened, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: directory})
 	if err != nil {
 		t.Fatal(err)
 	}

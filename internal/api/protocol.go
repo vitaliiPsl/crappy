@@ -10,6 +10,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/schedule"
+	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 const clientIDHeader = "Client-ID"
@@ -22,6 +23,7 @@ var serviceErrors = map[string]error{
 	"schedule_not_found":      schedule.ErrNotFound,
 	"schedule_not_pending":    schedule.ErrNotPending,
 	"invalid_schedule":        schedule.ErrInvalid,
+	"empty_session_update":    service.ErrEmptySessionUpdate,
 	"session_required":        harness.ErrSessionRequired,
 	"session_not_found":       state.ErrNotFound,
 	"execution_not_active":    session.ErrExecutionNotActive,
@@ -32,10 +34,6 @@ var serviceErrors = map[string]error{
 
 type Health struct {
 	PID int `json:"pid"`
-}
-
-type CreateSessionRequest struct {
-	Directory string `json:"directory"`
 }
 
 type ResponseError struct {

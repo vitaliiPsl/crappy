@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 
 	"github.com/vitaliipsl/crappy/harness"
@@ -17,6 +20,19 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
+const SessionMetadataKey = "assistant.metadata"
+
+var ErrEmptySessionUpdate = errors.New("no session fields to update")
+
+type CreateSessionRequest struct {
+	Directory string            `json:"directory"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+}
+
+type UpdateSessionRequest struct {
+	Metadata map[string]string `json:"metadata,omitempty"`
+}
+
 type Sessions struct {
 	harness *harness.Harness
 	store   state.Store
@@ -26,7 +42,8 @@ func NewSessions(h *harness.Harness, store state.Store) *Sessions {
 	return &Sessions{harness: h, store: store}
 }
 
-func (s *Sessions) Create(ctx context.Context, directory string) (state.Record, error) {
+func (s *Sessions) Create(ctx context.Context, request CreateSessionRequest) (state.Record, error) {
+	directory := request.Directory
 	if directory == "" {
 		var err error
 
@@ -41,7 +58,12 @@ func (s *Sessions) Create(ctx context.Context, directory string) (state.Record, 
 		return state.Record{}, err
 	}
 
-	opened, err := s.harness.CreateSession(ctx, map[string]any{workdir.StateKey: directory})
+	values := map[string]any{workdir.StateKey: directory}
+	if len(request.Metadata) > 0 {
+		values[SessionMetadataKey] = request.Metadata
+	}
+
+	opened, err := s.harness.CreateSession(ctx, values)
 	if err != nil {
 		return state.Record{}, err
 	}
@@ -59,6 +81,38 @@ func (s *Sessions) Get(ctx context.Context, sessionID string) (state.Record, err
 
 func (s *Sessions) List(ctx context.Context) ([]state.Record, error) {
 	return s.store.List(ctx)
+}
+
+func (s *Sessions) Update(ctx context.Context, sessionID string, request UpdateSessionRequest) error {
+	if sessionID == "" {
+		return harness.ErrSessionRequired
+	}
+
+	if len(request.Metadata) == 0 {
+		return ErrEmptySessionUpdate
+	}
+
+	return s.store.Update(ctx, sessionID, func(record *state.Record) error {
+		metadata, err := SessionMetadata(*record)
+		if err != nil {
+			return err
+		}
+
+		maps.Copy(metadata, request.Metadata)
+
+		encoded, err := json.Marshal(metadata)
+		if err != nil {
+			return fmt.Errorf("encode session metadata: %w", err)
+		}
+
+		if record.Values == nil {
+			record.Values = make(map[string]json.RawMessage)
+		}
+
+		record.Values[SessionMetadataKey] = encoded
+
+		return nil
+	})
 }
 
 func (s *Sessions) Delete(ctx context.Context, sessionID string) error {
@@ -123,4 +177,19 @@ func (s *Sessions) Subscribe(ctx context.Context, sessionID string, afterID uint
 	}
 
 	return opened.Subscribe(ctx, afterID)
+}
+
+func SessionMetadata(record state.Record) (map[string]string, error) {
+	var metadata map[string]string
+	if raw, ok := record.Values[SessionMetadataKey]; ok {
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			return nil, fmt.Errorf("decode session metadata: %w", err)
+		}
+	}
+
+	if metadata == nil {
+		metadata = make(map[string]string)
+	}
+
+	return metadata, nil
 }

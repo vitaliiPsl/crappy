@@ -25,14 +25,26 @@ type Hint struct {
 }
 
 func Render(width int, values ...Hint) string {
-	items := make([]string, 0, len(values))
+	var lines []string
 
-	for _, value := range values {
-		items = append(items, keyStyle.Render(value.Key)+" "+labelStyle.Render(value.Label))
+	divider := separatorStyle.Render(separator)
+
+	line := ""
+	for _, hint := range values {
+		item := keyStyle.Render(hint.Key) + " " + labelStyle.Render(hint.Label)
+		switch {
+		case line == "":
+			line = item
+		case lipgloss.Width(line+divider+item) > width:
+			lines = append(lines, line)
+			line = item
+		default:
+			line += divider + item
+		}
 	}
 
 	return lipgloss.NewStyle().
 		Width(max(width, minimumViewSize)).
 		Align(lipgloss.Center).
-		Render(strings.Join(items, separatorStyle.Render(separator)))
+		Render(strings.Join(append(lines, line), "\n"))
 }

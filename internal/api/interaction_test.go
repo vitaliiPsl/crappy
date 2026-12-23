@@ -74,7 +74,7 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	}
 	defer client.Close()
 
-	opened, err := client.Sessions.Create(ctx, t.TempDir())
+	opened, err := client.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 		t.Fatalf("pending after disconnect = %+v, %v", pending, err)
 	}
 
-	other, err := client.Sessions.Create(ctx, t.TempDir())
+	other, err := client.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

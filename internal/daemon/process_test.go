@@ -13,6 +13,7 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/internal/api"
+	"github.com/vitaliipsl/crappy/internal/service"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
@@ -111,7 +112,7 @@ func TestManagerDetachedExecutionAndRestart(t *testing.T) {
 
 	client := connectClient(t, manager.SocketPath(), api.WithDirectory(root))
 
-	session, err := client.Sessions.Create(ctx, "")
+	session, err := client.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

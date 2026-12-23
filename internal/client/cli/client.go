@@ -14,13 +14,14 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/client"
+	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 const prompt = "> "
 
 type Sessions interface {
-	Create(context.Context, string) (state.Record, error)
-	Get(context.Context, string) (state.Record, error)
+	Create(context.Context, service.CreateSessionRequest) (state.Record, error)
 	Execute(context.Context, string, ...kit.Content) (string, error)
 	Subscribe(context.Context, string, uint64) (event.Subscription, error)
 }
@@ -52,80 +53,103 @@ func New(
 }
 
 func (c *Client) Run(ctx context.Context) error {
-	var (
-		opened state.Record
-		err    error
-	)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	if c.sessionID == "" {
-		opened, err = c.sessions.Create(ctx, "")
-	} else {
-		opened, err = c.sessions.Get(ctx, c.sessionID)
+	inputs := c.readInput(ctx)
+	sessionID := c.sessionID
+
+	var text string
+	if sessionID == "" {
+		first, err := c.nextMessage(ctx, inputs, nil)
+		if err != nil || first == "" {
+			return err
+		}
+
+		request := service.CreateSessionRequest{
+			Metadata: map[string]string{client.SessionTitleKey: client.SessionTitle(first)},
+		}
+
+		opened, err := c.sessions.Create(ctx, request)
+		if err != nil {
+			return fmt.Errorf("create session: %w", err)
+		}
+
+		sessionID, text = opened.ID, first
 	}
 
-	if err != nil {
-		return fmt.Errorf("open session: %w", err)
-	}
-
-	subscription, err := c.sessions.Subscribe(ctx, opened.ID, 0)
+	subscription, err := c.sessions.Subscribe(ctx, sessionID, 0)
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
 	defer subscription.Close()
 
-	inputs := c.readInput(ctx)
-	events := subscription.Events()
+	for {
+		if text != "" {
+			id, err := c.sessions.Execute(ctx, sessionID, kit.NewTextContent(text))
+			if err != nil {
+				return fmt.Errorf("execute: %w", err)
+			}
 
-	var (
-		executionID string
-		streamed    string
-		inputOpen   = true
-		prompted    bool
-	)
+			if err := c.writeResponse(ctx, subscription, id); err != nil {
+				return err
+			}
+		}
 
-	for inputOpen || executionID != "" {
-		if executionID == "" && inputOpen && !prompted {
+		text, err = c.nextMessage(ctx, inputs, subscription.Events())
+		if err != nil {
+			return err
+		}
+
+		if text == "" {
+			return subscription.Err()
+		}
+	}
+}
+
+func (c *Client) nextMessage(ctx context.Context, inputs <-chan input, events <-chan event.Event) (string, error) {
+	prompted := false
+	for {
+		if !prompted {
 			if _, err := io.WriteString(c.output, prompt); err != nil {
-				return fmt.Errorf("write prompt: %w", err)
+				return "", fmt.Errorf("write prompt: %w", err)
 			}
 
 			prompted = true
 		}
 
-		var availableInput <-chan input
-		if executionID == "" {
-			availableInput = inputs
-		}
-
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case value, ok := <-availableInput:
+			return "", ctx.Err()
+		case _, ok := <-events:
 			if !ok {
-				inputOpen = false
-
-				continue
+				return "", ctx.Err()
+			}
+		case value, ok := <-inputs:
+			if !ok {
+				return "", nil
 			}
 
 			if value.err != nil {
-				return fmt.Errorf("read input: %w", value.err)
+				return "", fmt.Errorf("read input: %w", value.err)
+			}
+
+			if text := strings.TrimSpace(value.text); text != "" {
+				return text, nil
 			}
 
 			prompted = false
+		}
+	}
+}
 
-			text := strings.TrimSpace(value.text)
-			if text == "" {
-				continue
-			}
-
-			submitted, err := c.sessions.Execute(ctx, opened.ID, kit.NewTextContent(text))
-			if err != nil {
-				return fmt.Errorf("execute: %w", err)
-			}
-
-			executionID = submitted
-			streamed = ""
-		case value, ok := <-events:
+func (c *Client) writeResponse(ctx context.Context, subscription event.Subscription, id string) error {
+	var streamed string
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case value, ok := <-subscription.Events():
 			if !ok {
 				if err := subscription.Err(); err != nil {
 					return fmt.Errorf("subscription: %w", err)
@@ -134,7 +158,7 @@ func (c *Client) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 
-			if executionID == "" || value.ExecutionID != executionID {
+			if value.ExecutionID != id {
 				continue
 			}
 
@@ -162,16 +186,10 @@ func (c *Client) Run(ctx context.Context) error {
 					continue
 				}
 
-				if err := c.finish(record); err != nil {
-					return err
-				}
-
-				executionID = ""
+				return c.finish(record)
 			}
 		}
 	}
-
-	return nil
 }
 
 func (c *Client) writeDelta(value event.Event) (string, error) {

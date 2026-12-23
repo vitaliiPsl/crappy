@@ -1,16 +1,23 @@
 package sessions
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/client"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
+	"github.com/vitaliipsl/crappy/internal/service"
+	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
+	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
 func TestLoadSelectsCurrentSession(t *testing.T) {
@@ -57,6 +64,73 @@ func TestEnterOpensSelectedSession(t *testing.T) {
 	}
 }
 
+func TestEnterReturnsToExistingScreenForCurrentSession(t *testing.T) {
+	model := testModel(t, "current", []state.Record{{ID: "current"}})
+	model.Update(model.Init()())
+
+	_, command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if action := command().(navigation.Action); action.Operation() != navigation.OperationBack {
+		t.Fatalf("operation = %v, want back", action.Operation())
+	}
+}
+
+func TestSessionListKeepsActionsAtBottom(t *testing.T) {
+	t.Setenv("HOME", "/home/test")
+
+	model := testModel(t, "one", []state.Record{
+		testRecord(t, "one", "", "/home/test/projects/crappy"),
+		testRecord(t, "two", "", "/home/test/projects/crappy"),
+	})
+	model.Update(tea.WindowSizeMsg{Width: 146, Height: 40})
+	model.Update(model.Init()())
+
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	if !strings.HasPrefix(lines[0], "  Sessions") || !strings.Contains(lines[2], "crappy") ||
+		!strings.Contains(lines[3], "~/projects/crappy") || strings.TrimSpace(lines[4]) != "" {
+		t.Fatalf("session list = %q", lines[:6])
+	}
+
+	footer := strings.TrimSpace(lines[len(lines)-1])
+	if footer != "n New  •  r Rename  •  d Delete" {
+		t.Fatalf("footer = %q", footer)
+	}
+}
+
+func TestRenameSelectedSession(t *testing.T) {
+	model := testModel(t, "two", []state.Record{
+		testRecord(t, "one", "Plan", ""),
+		testRecord(t, "two", "Notes", "/work"),
+	})
+	model.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
+	model.Update(model.Init()())
+	model.Update(tea.KeyPressMsg{Code: 'r'})
+
+	if got := model.input.Value(); got != "Notes" {
+		t.Fatalf("initial title = %q", got)
+	}
+
+	model.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+
+	_, save := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if save != nil || !errors.Is(model.err, errEmptyTitle) || model.mode != rename {
+		t.Fatalf("empty title = %v, mode = %v", model.err, model.mode)
+	}
+
+	model.Update(tea.PasteMsg{Content: "Research"})
+	_, save = model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, reload := model.Update(save())
+	model.Update(reload())
+
+	if len(model.sessions) != 2 || sessionTitle(model.sessions[model.selected]) != "Research" || model.mode != browse {
+		t.Fatalf("sessions after rename = %+v, mode = %v", model.sessions, model.mode)
+	}
+
+	metadata, err := service.SessionMetadata(model.sessions[model.selected])
+	if err != nil || metadata["color"] != "blue" {
+		t.Fatalf("metadata after rename = %+v, %v", metadata, err)
+	}
+}
+
 func TestNewOpensUncreatedSession(t *testing.T) {
 	model := testModel(t, "current", nil)
 
@@ -89,8 +163,8 @@ func TestDeleteRequiresConfirmation(t *testing.T) {
 	model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
 
 	_, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 'd'}))
-	if command != nil || model.deleteID != "session-2" {
-		t.Fatalf("delete ID = %q, command = %v", model.deleteID, command)
+	if command != nil || model.mode != confirmDelete {
+		t.Fatalf("mode = %v, command = %v", model.mode, command)
 	}
 
 	if !strings.Contains(model.View().Content, "Enter") {
@@ -99,8 +173,8 @@ func TestDeleteRequiresConfirmation(t *testing.T) {
 
 	model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
 
-	if model.deleteID != "" {
-		t.Fatalf("delete ID = %q after cancellation", model.deleteID)
+	if model.mode != browse {
+		t.Fatalf("mode = %v after cancellation", model.mode)
 	}
 }
 
@@ -114,7 +188,8 @@ func TestDeleteRemovesSession(t *testing.T) {
 	model.Update(tea.KeyPressMsg(tea.Key{Code: 'd'}))
 
 	_, command := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	model.Update(command())
+	_, reload := model.Update(command())
+	model.Update(reload())
 
 	if len(model.sessions) != 1 || model.sessions[0].ID != "session-1" {
 		t.Fatalf("sessions = %#v, want only session-1", model.sessions)
@@ -147,14 +222,25 @@ func TestViewFitsWindow(t *testing.T) {
 		width  int
 		height int
 	}{
+		{width: 146, height: 40},
 		{width: 80, height: 20},
 		{width: 40, height: 14},
+		{width: 30, height: 12},
 	} {
-		model := testModel(t, "2f37556e-c14e-4e01-9e84-103549c27c0b", nil)
+		model := testModel(t, "current", []state.Record{
+			testRecord(t, "current", "Review "+strings.Repeat("界", 70), "/projects/crappy"),
+			testRecord(t, "other", "Fix tests", "/projects/memory"),
+		})
 		model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
 		model.Update(model.Init()())
 
 		view := model.View().Content
+		for _, label := range []string{"Review", "crappy", "Fix tests", "Current", "Rename"} {
+			if !strings.Contains(view, label) {
+				t.Fatalf("missing %q in %q", label, view)
+			}
+		}
+
 		if width, height := lipgloss.Width(view), lipgloss.Height(view); width != size.width || height != size.height {
 			t.Fatalf(
 				"view = %dx%d, want %dx%d",
@@ -170,12 +256,35 @@ func TestViewFitsWindow(t *testing.T) {
 func testModel(t *testing.T, currentID string, sessions []state.Record) *Model {
 	t.Helper()
 
-	store := state.NewMemoryStore()
+	store, err := jsonl.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, record := range sessions {
-		if err := store.Save(t.Context(), record); err != nil {
+		if err := store.SessionStore().Save(t.Context(), record); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	return New(t.Context(), store, currentID)
+	h := harness.New(store)
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+
+	return New(t.Context(), service.NewSessions(h, store.SessionStore()), currentID)
+}
+
+func testRecord(t *testing.T, id, title, directory string) state.Record {
+	t.Helper()
+
+	record, err := state.NewRecord(map[string]any{
+		service.SessionMetadataKey: map[string]string{client.SessionTitleKey: title, "color": "blue"},
+		workdir.StateKey:           directory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record.ID = id
+
+	return record
 }

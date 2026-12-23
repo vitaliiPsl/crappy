@@ -10,6 +10,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/utils"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
@@ -21,19 +22,20 @@ type SessionsClient struct {
 	directory string
 }
 
-func (c *SessionsClient) Create(ctx context.Context, directory string) (state.Record, error) {
+func (c *SessionsClient) Create(ctx context.Context, request service.CreateSessionRequest) (state.Record, error) {
 	var value state.Record
 
-	if directory == "" {
-		directory = c.directory
+	if request.Directory == "" {
+		request.Directory = c.directory
 	}
 
-	directory, err := utils.ResolvePathFromDirectory(c.directory, directory)
+	directory, err := utils.ResolvePathFromDirectory(c.directory, request.Directory)
 	if err != nil {
 		return value, err
 	}
 
-	err = c.call(ctx, "POST", "/sessions", CreateSessionRequest{Directory: directory}, &value)
+	request.Directory = directory
+	err = c.call(ctx, "POST", "/sessions", request, &value)
 
 	return value, err
 }
@@ -52,6 +54,10 @@ func (c *SessionsClient) List(ctx context.Context) ([]state.Record, error) {
 	err := c.call(ctx, "GET", "/sessions", nil, &value)
 
 	return value, err
+}
+
+func (c *SessionsClient) Update(ctx context.Context, id string, update service.UpdateSessionRequest) error {
+	return c.session(ctx, id, "PATCH", "", update, nil)
 }
 
 func (c *SessionsClient) Delete(ctx context.Context, id string) error {
@@ -106,7 +112,7 @@ func (c *SessionsClient) Subscribe(ctx context.Context, id string, after uint64)
 }
 
 func (h *Handler) createSession(w http.ResponseWriter, r *http.Request) {
-	var input CreateSessionRequest
+	var input service.CreateSessionRequest
 	if err := readRequest(w, r, &input); err != nil {
 		writeError(w, err)
 
@@ -119,7 +125,7 @@ func (h *Handler) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := h.services.Sessions.Create(r.Context(), input.Directory)
+	session, err := h.services.Sessions.Create(r.Context(), input)
 	writeResponse(w, session, err)
 }
 
@@ -131,6 +137,18 @@ func (h *Handler) getSession(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) listSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := h.services.Sessions.List(r.Context())
 	writeResponse(w, sessions, err)
+}
+
+func (h *Handler) updateSession(w http.ResponseWriter, r *http.Request) {
+	var input service.UpdateSessionRequest
+	if err := readRequest(w, r, &input); err != nil {
+		writeError(w, err)
+
+		return
+	}
+
+	err := h.services.Sessions.Update(r.Context(), r.PathValue("session"), input)
+	writeResponse(w, nil, err)
 }
 
 func (h *Handler) deleteSession(w http.ResponseWriter, r *http.Request) {

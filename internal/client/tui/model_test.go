@@ -7,33 +7,33 @@ import (
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
+	"github.com/vitaliipsl/crappy/internal/client/tui/screens/session"
+	"github.com/vitaliipsl/crappy/internal/client/tui/screens/sessions"
 )
 
 func TestModelTogglesSessions(t *testing.T) {
-	sessionPage := &testPage{}
-	sessionsPage := &testPage{}
-	root := newTestModel(sessionPage, sessionsPage)
+	root := newTestModel(session.New(t.Context(), session.Services{}, "session-1"), sessions.New(t.Context(), nil, "session-1"))
+	defer root.navigator.Close()
 
-	updated, _ := root.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Mod: tea.ModCtrl}))
-	got := updated.(model)
-
-	if got.navigator.Current().Name() != routes.SessionsName {
-		t.Fatalf("current route = %q, want sessions", got.navigator.Current().Name())
+	toggle := func() {
+		_, command := root.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Mod: tea.ModCtrl}))
+		root.Update(command())
 	}
 
-	if got.navigator.Current().Param(routes.ParamSessionID) != "session-1" {
-		t.Fatalf("session ID = %q, want session-1", got.navigator.Current().Param(routes.ParamSessionID))
+	toggle()
+
+	if root.navigator.Current().Name() != routes.SessionsName {
+		t.Fatalf("current route = %q, want sessions", root.navigator.Current().Name())
 	}
 
-	updated, _ = got.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Mod: tea.ModCtrl}))
-	got = updated.(model)
-
-	if got.navigator.Current().Name() != routes.SessionName {
-		t.Fatalf("current route = %q, want session", got.navigator.Current().Name())
+	if root.navigator.Current().Param(routes.ParamSessionID) != "session-1" {
+		t.Fatalf("session ID = %q, want session-1", root.navigator.Current().Param(routes.ParamSessionID))
 	}
 
-	if !sessionsPage.closed || sessionPage.closed {
-		t.Fatal("Ctrl+P closed the wrong page")
+	toggle()
+
+	if root.navigator.Current().Name() != routes.SessionName {
+		t.Fatalf("current route = %q, want session", root.navigator.Current().Name())
 	}
 }
 
@@ -75,7 +75,7 @@ func TestModelForwardsTerminalSize(t *testing.T) {
 	}
 }
 
-func newTestModel(sessionPage, sessionsPage *testPage) model {
+func newTestModel(sessionPage, sessionsPage tea.Model) model {
 	return newModel(
 		routes.Session("session-1"),
 		map[navigation.RouteName]navigation.Factory{

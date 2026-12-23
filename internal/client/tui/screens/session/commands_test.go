@@ -19,6 +19,9 @@ import (
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/client"
+	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
+	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	"github.com/vitaliipsl/crappy/internal/config"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
@@ -101,7 +104,7 @@ func TestLoadWorkdirReadsSessionState(t *testing.T) {
 
 	directory = t.TempDir()
 
-	created, err := sessions.Create(ctx, directory)
+	created, err := sessions.Create(ctx, service.CreateSessionRequest{Directory: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +288,7 @@ func TestFirstSubmitCreatesSession(t *testing.T) {
 	screen := New(t.Context(), Services{Sessions: service.NewSessions(h, storage.SessionStore())}, "")
 	defer screen.Close()
 
-	created := screen.submit("fix the compaction")().(createdMsg)
+	created := screen.submit("fix the\n  compaction")().(createdMsg)
 	if created.err != nil {
 		t.Fatal(created.err)
 	}
@@ -296,13 +299,29 @@ func TestFirstSubmitCreatesSession(t *testing.T) {
 		t.Fatalf("sessionID = %q, want created session %q", screen.sessionID, created.sessionID)
 	}
 
-	sessions, err := storage.SessionStore().List(context.Background())
+	_, command := screen.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+
+	action := command().(navigation.Action)
+	if got := action.Route().Param(routes.ParamSessionID); got != created.sessionID {
+		t.Fatalf("picker current session = %q, want %q", got, created.sessionID)
+	}
+
+	sessions, err := storage.SessionStore().List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if len(sessions) != 1 || sessions[0].ID != screen.sessionID {
 		t.Fatalf("List() = %#v, want created session", sessions)
+	}
+
+	metadata, err := service.SessionMetadata(sessions[0])
+	if err != nil || metadata[client.SessionTitleKey] != "fix the compaction" {
+		t.Fatalf("created metadata = %+v, %v", metadata, err)
+	}
+
+	if text := kit.ContentsText(created.input.Content); text != "fix the\n  compaction" {
+		t.Fatalf("first message changed to %q", text)
 	}
 }
 

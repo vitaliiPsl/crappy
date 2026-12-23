@@ -43,6 +43,7 @@ func TestServicesRejectEmptySessionID(t *testing.T) {
 
 	_, err = app.Sessions.Get(ctx, "")
 	check(err)
+	check(app.Sessions.Update(ctx, "", service.UpdateSessionRequest{}))
 	check(app.Sessions.Delete(ctx, ""))
 
 	_, err = app.Sessions.Execute(ctx, "", kit.NewTextContent("hello"))

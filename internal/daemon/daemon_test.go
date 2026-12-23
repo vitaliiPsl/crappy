@@ -183,7 +183,7 @@ func TestDaemonSteersRunningExecutionAndQueuesWhenIdle(t *testing.T) {
 		t.Fatalf("unknown session = %v", err)
 	}
 
-	opened, err := fixture.client.Sessions.Create(ctx, "")
+	opened, err := fixture.client.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 	}))
 	requestContext, disconnect := context.WithCancel(ctx)
 
-	session, err := fixture.client.Sessions.Create(requestContext, "")
+	session, err := fixture.client.Sessions.Create(requestContext, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,9 +378,16 @@ func TestDaemonSessionOperationsAndErrors(t *testing.T) {
 	for index, client := range []*api.Client{first, second} {
 		wantDirectory := filepath.Join(root, []string{"first", "second"}[index])
 
-		session, err := client.Sessions.Create(ctx, "")
+		session, err := client.Sessions.Create(ctx, service.CreateSessionRequest{
+			Metadata: map[string]string{"label": "Initial  label", "color": "blue"},
+		})
 		if err != nil {
 			t.Fatal(err)
+		}
+
+		metadata, err := service.SessionMetadata(session)
+		if err != nil || metadata["label"] != "Initial  label" {
+			t.Fatalf("created metadata = %+v, %v", metadata, err)
 		}
 
 		var directory string
@@ -399,6 +406,25 @@ func TestDaemonSessionOperationsAndErrors(t *testing.T) {
 
 		if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 			t.Fatalf("wait=%s, %v", status, err)
+		}
+
+		if err := client.Sessions.Update(ctx, session.ID, service.UpdateSessionRequest{}); !errors.Is(err, service.ErrEmptySessionUpdate) {
+			t.Fatalf("empty update error = %v", err)
+		}
+
+		update := service.UpdateSessionRequest{Metadata: map[string]string{"label": "Project plan"}}
+		if err := client.Sessions.Update(ctx, session.ID, update); err != nil {
+			t.Fatal(err)
+		}
+
+		records, err := fixture.client.Sessions.List(ctx)
+		if err != nil || len(records) != 1 {
+			t.Fatalf("sessions after update = %+v, %v", records, err)
+		}
+
+		metadata, err = service.SessionMetadata(records[0])
+		if err != nil || metadata["label"] != "Project plan" || metadata["color"] != "blue" {
+			t.Fatalf("updated metadata = %+v, %v", metadata, err)
 		}
 
 		usage, err := client.Usage.Get(ctx, session.ID)
@@ -438,7 +464,7 @@ func TestDaemonReportsLostEventConnection(t *testing.T) {
 
 	fixture := newServerFixture(t, newSocketRoot(t), execution.Func(func(context.Context, execution.ExecuteParams) error { return nil }))
 
-	session, err := fixture.client.Sessions.Create(ctx, "")
+	session, err := fixture.client.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +501,7 @@ func TestDaemonRoutesEventsByConnectionScope(t *testing.T) {
 
 	terminal := connectClient(t, socket, api.WithScope(api.SubscribedSessions))
 
-	session, err := terminal.Sessions.Create(ctx, "")
+	session, err := terminal.Sessions.Create(ctx, service.CreateSessionRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

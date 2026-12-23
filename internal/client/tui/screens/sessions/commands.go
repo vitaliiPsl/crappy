@@ -4,8 +4,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/client"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
+	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 type loadedMsg struct {
@@ -14,10 +16,9 @@ type loadedMsg struct {
 	err      error
 }
 
-type deletedMsg struct {
-	target    *Model
-	sessionID string
-	err       error
+type savedMsg struct {
+	target *Model
+	err    error
 }
 
 func (m *Model) load() tea.Cmd {
@@ -28,11 +29,21 @@ func (m *Model) load() tea.Cmd {
 	}
 }
 
+func (m *Model) renameSession(sessionID, title string) tea.Cmd {
+	return func() tea.Msg {
+		err := m.store.Update(m.ctx, sessionID, service.UpdateSessionRequest{
+			Metadata: map[string]string{client.SessionTitleKey: title},
+		})
+
+		return savedMsg{target: m, err: err}
+	}
+}
+
 func (m *Model) deleteSession(sessionID string) tea.Cmd {
 	return func() tea.Msg {
 		err := m.store.Delete(m.ctx, sessionID)
 
-		return deletedMsg{target: m, sessionID: sessionID, err: err}
+		return savedMsg{target: m, err: err}
 	}
 }
 
@@ -40,10 +51,6 @@ func open(sessionID string) tea.Cmd {
 	return func() tea.Msg {
 		return navigation.Reset(routes.Session(sessionID))
 	}
-}
-
-func openNew() tea.Cmd {
-	return open("")
 }
 
 func back() tea.Cmd {

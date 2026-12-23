@@ -10,6 +10,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/internal/client"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 )
@@ -155,7 +156,11 @@ func (m *Model) waitForEvent() tea.Cmd {
 
 func (m *Model) create(input kit.Message) tea.Cmd {
 	return func() tea.Msg {
-		opened, err := m.services.Sessions.Create(m.ctx, "")
+		title := client.SessionTitle(kit.ContentsText(input.Content))
+
+		opened, err := m.services.Sessions.Create(m.ctx, service.CreateSessionRequest{
+			Metadata: map[string]string{client.SessionTitleKey: title},
+		})
 		if err != nil {
 			return createdMsg{target: m, err: err}
 		}

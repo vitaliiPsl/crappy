@@ -3,81 +3,80 @@ package sessions
 import (
 	"slices"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
 func (m *Model) applyLoaded(message loadedMsg) {
-	if message.target != m {
-		return
-	}
-
 	m.loading = false
+
 	m.err = message.err
+	if m.err != nil {
+		return
+	}
 
+	selection := m.currentID
+	if len(m.sessions) > 0 {
+		selection = m.sessions[m.selected].ID
+	}
+
+	m.sessions = message.sessions
+	if m.currentID != "" && sessionIndex(m.sessions, m.currentID) < 0 {
+		m.sessions = append([]state.Record{{ID: m.currentID}}, m.sessions...)
+	}
+
+	if index := sessionIndex(m.sessions, selection); index >= 0 {
+		m.selected = index
+	} else {
+		m.move(0)
+	}
+}
+
+func (m *Model) applySaved(message savedMsg) tea.Cmd {
+	m.saving = false
 	if message.err != nil {
-		return
+		m.err = message.err
+
+		return nil
 	}
 
-	m.sessions = withCurrent(message.sessions, m.currentID)
-	m.selected = sessionIndex(m.sessions, m.currentID)
-	m.ensureVisible()
+	m.reset()
+	m.loading = true
+
+	return m.load()
 }
 
-func (m *Model) applyDeleted(message deletedMsg) {
-	if message.target != m {
-		return
-	}
-
-	m.deleting = false
-	m.deleteID = ""
-	m.err = message.err
-
-	if message.err != nil {
-		return
-	}
-
-	m.sessions = withoutSession(m.sessions, message.sessionID)
-	m.selected = min(m.selected, max(len(m.sessions)-1, 0))
-	m.ensureVisible()
+func (m *Model) reset() {
+	m.mode = browse
+	m.err = nil
+	m.input.Blur()
 }
 
-func withCurrent(sessions []state.Record, currentID string) []state.Record {
-	values := slices.Clone(sessions)
-	if currentID != "" && !hasSession(values, currentID) {
-		values = append([]state.Record{{ID: currentID}}, values...)
+func (m *Model) editTitle(message tea.Msg) tea.Cmd {
+	if m.mode != rename || m.saving {
+		return nil
 	}
 
-	return values
+	previous := m.input.Value()
+
+	var command tea.Cmd
+
+	m.input, command = m.input.Update(message)
+	if m.input.Value() != previous {
+		m.err = nil
+	}
+
+	return command
 }
 
-func hasSession(sessions []state.Record, sessionID string) bool {
-	for _, value := range sessions {
-		if value.ID == sessionID {
-			return true
-		}
-	}
-
-	return false
+func (m *Model) move(delta int) {
+	m.err = nil
+	m.selected = max(0, min(m.selected+delta, len(m.sessions)-1))
 }
 
-func sessionIndex(sessions []state.Record, sessionID string) int {
-	for index, value := range sessions {
-		if value.ID == sessionID {
-			return index
-		}
-	}
-
-	return 0
-}
-
-func withoutSession(sessions []state.Record, sessionID string) []state.Record {
-	values := make([]state.Record, 0, len(sessions))
-
-	for _, value := range sessions {
-		if value.ID != sessionID {
-			values = append(values, value)
-		}
-	}
-
-	return values
+func sessionIndex(sessions []state.Record, id string) int {
+	return slices.IndexFunc(sessions, func(session state.Record) bool {
+		return session.ID == id
+	})
 }

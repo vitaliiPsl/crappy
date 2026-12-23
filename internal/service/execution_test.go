@@ -50,7 +50,7 @@ func TestExecuteAndCancelUseHarnessExecutionLifetime(t *testing.T) {
 	sessions := NewSessions(h, storage.SessionStore())
 	executions := NewExecutions(h)
 
-	created, err := sessions.Create(ctx, t.TempDir())
+	created, err := sessions.Create(ctx, CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestExecutionObservationRestoresOutcomeAfterRestart(t *testing.T) {
 	sessions := NewSessions(h, storage.SessionStore())
 	executions := NewExecutions(h)
 
-	created, err := sessions.Create(ctx, t.TempDir())
+	created, err := sessions.Create(ctx, CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestRestartRestoresQueueUntilResume(t *testing.T) {
 
 	sessions := NewSessions(h, storage.SessionStore())
 
-	created, err := sessions.Create(ctx, t.TempDir())
+	created, err := sessions.Create(ctx, CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
