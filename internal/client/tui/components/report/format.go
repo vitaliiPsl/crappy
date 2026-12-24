@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+type Output func(width int) string
+
+func Text(text string) Output {
+	return func(int) string { return text }
+}
+
 func Tokens(tokens int64) string {
 	switch {
 	case tokens >= 1_000_000:

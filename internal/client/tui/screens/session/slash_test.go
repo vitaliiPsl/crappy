@@ -164,6 +164,18 @@ func TestContextCommandShowsLocalSnapshotsWhileExecutionIsActive(t *testing.T) {
 		}
 	}
 
+	screen.Update(tea.WindowSizeMsg{Width: 40, Height: 60})
+
+	if view := screen.View().Content; !strings.Contains(view, "Conversation") || strings.Contains(view, "1 message") {
+		t.Fatalf("context report did not adapt to a narrow terminal: %s", view)
+	}
+
+	screen.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
+
+	if view := screen.View().Content; !strings.Contains(view, "1 message") {
+		t.Fatalf("context counts were not restored after resizing: %s", view)
+	}
+
 	if !screen.running() || !strings.Contains(screen.statusView(), workingLabel) {
 		t.Fatal("context command changed the execution state")
 	}

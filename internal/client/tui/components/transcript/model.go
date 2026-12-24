@@ -10,6 +10,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 )
 
 type block interface {
@@ -96,7 +97,7 @@ func (m *Model) Append(executionID string, message kit.Message) {
 }
 
 // AppendCommand appends styled TUI output; callers must sanitize external text.
-func (m *Model) AppendCommand(name, output string) {
+func (m *Model) AppendCommand(name string, output report.Output) {
 	m.blocks = append(m.blocks, newCommandOutput(name, output))
 	m.view = ""
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 )
 
 func TestDurableMessageReplacesStream(t *testing.T) {
@@ -232,7 +233,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 	model.SetSize(80, 40)
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
 	model.Apply("execution-1", kit.NewAgentContentDeltaEvent(kit.NewTextContent("partial")))
-	model.AppendCommand("help", "Available commands")
+	model.AppendCommand("help", report.Text("Available commands"))
 	model.Apply("execution-1", kit.NewAgentContentDeltaEvent(kit.NewTextContent(" response")))
 
 	if view := model.View(); !strings.Contains(view, "partial response") || !strings.Contains(view, "/help") {
@@ -241,7 +242,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 
 	model.Append("execution-1", kit.NewModelMessage(kit.NewTextContent("complete")))
 	model.Finish("execution-1", 0)
-	model.AppendCommand("context", "Current context")
+	model.AppendCommand("context", report.Text("Current context"))
 	model.Append("execution-2", kit.NewUserMessage(kit.NewTextContent("follow up")))
 
 	view := model.View()
@@ -257,7 +258,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 func TestCommandOutputUsesTranscriptScrolling(t *testing.T) {
 	model := New()
 	model.SetSize(40, 8)
-	model.AppendCommand("context", strings.Repeat("first page\n", 20)+strings.Repeat("last page\n", 20))
+	model.AppendCommand("context", report.Text(strings.Repeat("first page\n", 20)+strings.Repeat("last page\n", 20)))
 
 	if view := model.View(); !strings.Contains(view, "last page") {
 		t.Fatalf("transcript did not follow command output: %q", view)
@@ -277,7 +278,7 @@ func TestCommandOutputFitsWidthAndPreservesStyles(t *testing.T) {
 	model.SetSize(20, 30)
 
 	highlight := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFCB6B")).Bold(true).Render("highlight")
-	model.AppendCommand("context", highlight+"\n"+strings.Repeat("long text ", 20))
+	model.AppendCommand("context", report.Text(highlight+"\n"+strings.Repeat("long text ", 20)))
 
 	view := model.View()
 	if !strings.Contains(view, highlight) {

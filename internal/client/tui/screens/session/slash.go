@@ -27,7 +27,7 @@ func (m *Model) newCommands() *commands.Registry {
 
 func (m *Model) help() tea.Cmd {
 	m.notice = notice{}
-	m.transcript.AppendCommand("help", ansi.Strip(m.commands.Help()))
+	m.transcript.AppendCommand("help", report.Text(ansi.Strip(m.commands.Help())))
 
 	return nil
 }
@@ -47,10 +47,10 @@ func (m *Model) showSessions() tea.Cmd {
 }
 
 func (m *Model) showContext() tea.Cmd {
-	return m.showOutput("context", func(ctx context.Context, sessionID string) (string, error) {
+	return m.showOutput("context", func(ctx context.Context, sessionID string) (report.Output, error) {
 		data, err := m.services.GetContext(ctx, sessionID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
 		return report.Context(data), nil
@@ -58,17 +58,17 @@ func (m *Model) showContext() tea.Cmd {
 }
 
 func (m *Model) showMCP() tea.Cmd {
-	return m.showOutput("mcp", func(ctx context.Context, _ string) (string, error) {
+	return m.showOutput("mcp", func(ctx context.Context, _ string) (report.Output, error) {
 		servers, err := m.services.ListMCPServers(ctx)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
-		return report.MCP(servers), nil
+		return report.Text(report.MCP(servers)), nil
 	})
 }
 
-func (m *Model) showOutput(command string, load func(ctx context.Context, sessionID string) (string, error)) tea.Cmd {
+func (m *Model) showOutput(command string, load func(ctx context.Context, sessionID string) (report.Output, error)) tea.Cmd {
 	if m.loading[command] {
 		return nil
 	}

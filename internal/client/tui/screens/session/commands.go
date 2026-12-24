@@ -11,6 +11,7 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/internal/client"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 )
@@ -38,7 +39,7 @@ type outputMsg struct {
 	target    *Model
 	sessionID string
 	command   string
-	output    string
+	output    report.Output
 	err       error
 }
 
