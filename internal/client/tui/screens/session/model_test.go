@@ -47,6 +47,20 @@ func TestEventsUpdateTranscript(t *testing.T) {
 	}
 }
 
+func TestSessionUsesPlainRendering(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session", WithRendering("plain"))
+	defer screen.Close()
+
+	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	message := kit.NewModelMessage(kit.NewTextContent("**Result**"))
+	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "run", message))
+
+	if view := screen.View().Content; !strings.Contains(view, "**Result**") {
+		t.Fatalf("expected literal response: %q", view)
+	}
+}
+
 func TestViewFitsWindow(t *testing.T) {
 	model := New(context.Background(), Services{}, "session-1")
 	model.Update(tea.WindowSizeMsg{Width: 80, Height: 20})

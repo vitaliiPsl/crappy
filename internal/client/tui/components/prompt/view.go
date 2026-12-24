@@ -4,20 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/bubbles/v2/textarea"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/hints"
-	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
-)
-
-var (
-	surfaceStyle     = lipgloss.NewStyle().Background(theme.Default.SurfaceAlt).Padding(1)
-	titleStyle       = lipgloss.NewStyle().Foreground(theme.Default.Primary)
-	labelStyle       = lipgloss.NewStyle().Foreground(theme.Default.Text)
-	descriptionStyle = lipgloss.NewStyle().Foreground(theme.Default.Subtle)
-	selectedStyle    = labelStyle.Bold(true)
 )
 
 func (m *Model) View() string {
@@ -26,14 +16,14 @@ func (m *Model) View() string {
 	}
 
 	if m.mode == collapsed {
-		width := max(1, m.width-surfaceStyle.GetHorizontalFrameSize())
+		width := max(1, m.width-m.surface.GetHorizontalFrameSize())
 
-		return surfaceStyle.Width(m.width).Render(titleStyle.Render(ansi.Truncate(
+		return m.surface.Width(m.width).Render(m.theme.Primary.Render(ansi.Truncate(
 			"> Question waiting · Enter to answer", width, "…",
 		)))
 	}
 
-	width := max(1, m.width-surfaceStyle.GetHorizontalFrameSize())
+	width := max(1, m.width-m.surface.GetHorizontalFrameSize())
 	body, selectedLine := m.bodyContent(width)
 
 	editor := ""
@@ -42,7 +32,7 @@ func (m *Model) View() string {
 	}
 
 	caption := m.caption()
-	chrome := surfaceStyle.GetVerticalFrameSize() + lipgloss.Height(caption)
+	chrome := m.surface.GetVerticalFrameSize() + lipgloss.Height(caption)
 
 	separator := "\n\n"
 	if m.height-chrome < 3 {
@@ -76,10 +66,10 @@ func (m *Model) View() string {
 	}
 
 	if caption != "" {
-		content = descriptionStyle.Render(ansi.Truncate(caption, width, "…")) + "\n" + content
+		content = m.theme.Subtle.Render(ansi.Truncate(caption, width, "…")) + "\n" + content
 	}
 
-	return surfaceStyle.Width(m.width).Render(content)
+	return m.surface.Width(m.width).Render(content)
 }
 
 func (m Model) caption() string {
@@ -117,11 +107,11 @@ func (m Model) Shortcuts() string {
 
 	values = append(values, hints.Hint{Key: "Ctrl+X", Label: "Cancel work"})
 
-	return hints.Render(m.width, values...)
+	return hints.Render(m.theme, m.width, values...)
 }
 
 func (m Model) bodyContent(width int) (string, int) {
-	lines := []string{labelStyle.Background(theme.Default.SurfaceAlt).Width(width).
+	lines := []string{m.theme.Text.Background(m.theme.Surface.GetBackground()).Width(width).
 		Render(ansi.Hardwrap(ansi.Strip(m.Current().Question.Text), width, false))}
 
 	selectedLine := 0
@@ -133,14 +123,14 @@ func (m Model) bodyContent(width int) (string, int) {
 				label = m.Current().Question.Choices[index].Label
 			}
 
-			marker, style := "  ", descriptionStyle
+			marker, style := "  ", m.theme.Subtle
 			if index == m.selected {
-				marker, style = "› ", selectedStyle
+				marker, style = "› ", m.theme.Text.Bold(true)
 				selectedLine = lipgloss.Height(strings.Join(lines, "\n"))
 			}
 
 			label = strings.Join(strings.Fields(ansi.Strip(label)), " ")
-			lines = append(lines, style.Background(theme.Default.SurfaceAlt).Width(width).
+			lines = append(lines, style.Background(m.theme.Surface.GetBackground()).Width(width).
 				Render(ansi.Hardwrap(marker+label, width, false)))
 		}
 
@@ -150,21 +140,10 @@ func (m Model) bodyContent(width int) (string, int) {
 		}
 
 		if description != "" {
-			lines = append(lines, "", descriptionStyle.Background(theme.Default.SurfaceAlt).Width(width).
+			lines = append(lines, "", m.theme.Subtle.Background(m.theme.Surface.GetBackground()).Width(width).
 				Render(ansi.Hardwrap(ansi.Strip(description), width, false)))
 		}
 	}
 
 	return strings.Join(lines, "\n"), selectedLine
-}
-
-func editorStyles(styles textarea.Styles) textarea.Styles {
-	base := lipgloss.NewStyle().Background(theme.Default.SurfaceAlt)
-	state := textarea.StyleState{
-		Base: base, Text: labelStyle, Prompt: titleStyle, Placeholder: descriptionStyle,
-		CursorLine: base, EndOfBuffer: lipgloss.NewStyle().Foreground(theme.Default.SurfaceAlt),
-	}
-	styles.Focused, styles.Blurred = state, state
-
-	return styles
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 	"github.com/vitaliipsl/crappy/internal/service"
 )
 
@@ -24,7 +25,7 @@ func TestContextShowsTokenBreakdown(t *testing.T) {
 		},
 	}
 
-	render := Context(report)
+	render := Context(theme.Default(), report)
 	output := ansi.Strip(render(80))
 
 	text := strings.Join(strings.Fields(output), " ")
@@ -65,7 +66,7 @@ func TestContextGroupsMCPToolsByServer(t *testing.T) {
 		},
 	}
 
-	render := Context(report)
+	render := Context(theme.Default(), report)
 	output := ansi.Strip(render(80))
 
 	text := strings.Join(strings.Fields(output), " ")
@@ -86,7 +87,7 @@ func TestContextStripsTerminalEscapesFromLabels(t *testing.T) {
 		Tools:        []service.ContextTool{{ToolDefinition: kit.ToolDefinition{Name: "tool\x1b[2Jname"}, Tokens: 20}},
 	}
 
-	render := Context(report)
+	render := Context(theme.Default(), report)
 
 	output := render(80)
 	if strings.Contains(output, "\x1b[2J") || !strings.Contains(ansi.Strip(output), "beforeafter") || !strings.Contains(ansi.Strip(output), "toolname") {
@@ -95,7 +96,7 @@ func TestContextStripsTerminalEscapesFromLabels(t *testing.T) {
 }
 
 func TestContextFitsAvailableWidth(t *testing.T) {
-	output := Context(service.ContextReport{
+	output := Context(theme.Default(), service.ContextReport{
 		Messages: []service.ContextMessage{{Tokens: 31200}},
 		Instructions: []service.ContextInstruction{
 			{Tokens: 2100},
@@ -128,7 +129,7 @@ func TestContextFitsAvailableWidth(t *testing.T) {
 }
 
 func TestContextComposition(t *testing.T) {
-	render := Context(service.ContextReport{
+	render := Context(theme.Default(), service.ContextReport{
 		Messages:     []service.ContextMessage{{Tokens: 50}},
 		Tools:        []service.ContextTool{{ToolDefinition: kit.ToolDefinition{Name: "read"}, Tokens: 30}},
 		Instructions: []service.ContextInstruction{{Tokens: 20}},
@@ -141,7 +142,7 @@ func TestContextComposition(t *testing.T) {
 		t.Fatalf("unexpected compact overview: %s", view)
 	}
 
-	empty := Context(service.ContextReport{})
+	empty := Context(theme.Default(), service.ContextReport{})
 
 	view = ansi.Strip(empty(30))
 	if !strings.Contains(view, "0 tokens") || !strings.Contains(view, strings.Repeat("─", 30)) {

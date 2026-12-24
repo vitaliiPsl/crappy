@@ -9,10 +9,11 @@ import (
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	"github.com/vitaliipsl/crappy/internal/client/tui/screens/session"
 	"github.com/vitaliipsl/crappy/internal/client/tui/screens/sessions"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestModelTogglesSessions(t *testing.T) {
-	root := newTestModel(session.New(t.Context(), session.Services{}, "session-1"), sessions.New(t.Context(), nil, "session-1"))
+	root := newTestModel(session.New(t.Context(), session.Services{}, "session-1"), sessions.New(t.Context(), nil, "session-1", theme.Default()))
 	defer root.navigator.Close()
 
 	toggle := func() {
@@ -77,6 +78,7 @@ func TestModelForwardsTerminalSize(t *testing.T) {
 
 func newTestModel(sessionPage, sessionsPage tea.Model) model {
 	return newModel(
+		theme.Default(),
 		routes.Session("session-1"),
 		map[navigation.RouteName]navigation.Factory{
 			routes.SessionName:  func(navigation.Route) tea.Model { return sessionPage },

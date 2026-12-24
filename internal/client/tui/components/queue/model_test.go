@@ -6,10 +6,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestQueueKeepsSelectionByIDWhenEntriesChange(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.SetEntries(records("first", "second", "third"))
 	model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	model.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
@@ -28,7 +29,7 @@ func TestQueueKeepsSelectionByIDWhenEntriesChange(t *testing.T) {
 }
 
 func TestQueueKeepsSelectionVisible(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.SetSize(40, 5)
 	model.SetEntries(records("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"))
 
@@ -56,7 +57,7 @@ func TestQueueKeepsSelectionVisible(t *testing.T) {
 }
 
 func TestQueueCancelsSelectedEntry(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	if command := model.Update(tea.KeyPressMsg{Code: 'd', Text: "d"}); command != nil {
 		t.Fatal("empty queue emitted a cancellation")
 	}
@@ -71,7 +72,7 @@ func TestQueueCancelsSelectedEntry(t *testing.T) {
 }
 
 func TestQueueClosesOnEscape(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.Open()
 	model.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 

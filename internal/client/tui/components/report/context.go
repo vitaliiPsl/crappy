@@ -31,16 +31,17 @@ type contextItem struct {
 }
 
 type contextColumns struct {
+	theme      *theme.Theme
 	tokenEnd   int
 	shareWidth int
 	countWidth int
 }
 
-func Context(data service.ContextReport) Output {
+func Context(palette *theme.Theme, data service.ContextReport) Output {
 	categories := []contextCategory{
-		{"Conversation", data.MessageTokens(), Count(len(data.Messages), "message"), headingStyle, "█"},
-		{"Tools", data.ToolTokens(), Count(len(data.Tools), "tool"), headingStyle.Foreground(theme.Default.Success), "▓"},
-		{"Instructions", data.InstructionTokens(), Count(len(data.Instructions), "source"), headingStyle.Foreground(theme.Default.Warning), "▒"},
+		{"Conversation", data.MessageTokens(), Count(len(data.Messages), "message"), palette.Primary.Bold(true), "█"},
+		{"Tools", data.ToolTokens(), Count(len(data.Tools), "tool"), palette.Success.Bold(true), "▓"},
+		{"Instructions", data.InstructionTokens(), Count(len(data.Instructions), "source"), palette.Warning.Bold(true), "▒"},
 	}
 
 	total := 0
@@ -57,10 +58,10 @@ func Context(data service.ContextReport) Output {
 
 	return func(width int) string {
 		width = min(contextWidth, max(1, width))
-		columns := columnsForWidth(width)
+		columns := columnsForWidth(palette, width)
 		lines := []string{
-			contextHeader(total, width),
-			contextBar(categories, total, width),
+			contextHeader(palette, total, width),
+			contextBar(palette, categories, total, width),
 			"",
 		}
 
@@ -75,20 +76,20 @@ func Context(data service.ContextReport) Output {
 	}
 }
 
-func contextHeader(total, width int) string {
+func contextHeader(palette *theme.Theme, total, width int) string {
 	value := Tokens(int64(total)) + " tokens"
 
 	padding := width - len("Context") - len(value)
 	if padding < 2 {
-		return valueStyle.Render(ansi.Truncate(value, width, "…"))
+		return palette.Text.Bold(true).Render(ansi.Truncate(value, width, "…"))
 	}
 
-	return valueStyle.Render("Context") + strings.Repeat(" ", padding) + detailStyle.Render(value)
+	return palette.Text.Bold(true).Render("Context") + strings.Repeat(" ", padding) + palette.Subtle.Render(value)
 }
 
-func contextBar(categories []contextCategory, total, width int) string {
+func contextBar(palette *theme.Theme, categories []contextCategory, total, width int) string {
 	if total == 0 {
-		return countStyle.Render(strings.Repeat("─", width))
+		return palette.Muted.Render(strings.Repeat("─", width))
 	}
 
 	var bar strings.Builder
@@ -112,8 +113,8 @@ func fraction(tokens, total, scale int) int {
 	return (tokens*scale + total/2) / total
 }
 
-func columnsForWidth(width int) contextColumns {
-	var columns contextColumns
+func columnsForWidth(palette *theme.Theme, width int) contextColumns {
+	columns := contextColumns{theme: palette}
 
 	if width >= 26 {
 		columns.shareWidth = 6
@@ -129,14 +130,14 @@ func columnsForWidth(width int) contextColumns {
 }
 
 func (c contextColumns) category(category contextCategory, total int) string {
-	line := c.row(category.label, category.tokens, category.style, valueStyle)
+	line := c.row(category.label, category.tokens, category.style, c.theme.Text.Bold(true))
 	if c.shareWidth > 0 {
 		percent := fraction(category.tokens, total, 100)
-		line += detailStyle.Render(fmt.Sprintf("%*d%%", c.shareWidth-1, percent))
+		line += c.theme.Subtle.Render(fmt.Sprintf("%*d%%", c.shareWidth-1, percent))
 	}
 
 	if c.countWidth > 0 {
-		line += countStyle.Render(fmt.Sprintf("%*s", c.countWidth, category.count))
+		line += c.theme.Muted.Render(fmt.Sprintf("%*s", c.countWidth, category.count))
 	}
 
 	return line
@@ -147,13 +148,13 @@ func (c contextColumns) appendDetails(lines []string, title string, items []cont
 		return lines
 	}
 
-	lines = append(lines, "", valueStyle.Render(ansi.Truncate(title, c.tokenEnd, "…")))
+	lines = append(lines, "", c.theme.Text.Bold(true).Render(ansi.Truncate(title, c.tokenEnd, "…")))
 	for _, item := range items {
 		label := strings.Join(strings.Fields(ansi.Strip(item.label)), " ")
 
-		line := c.row("  "+label, item.tokens, detailStyle, detailStyle)
+		line := c.row("  "+label, item.tokens, c.theme.Subtle, c.theme.Subtle)
 		if c.countWidth > 0 && item.count > 0 {
-			line += countStyle.Render(fmt.Sprintf("%*s", c.shareWidth+c.countWidth, Count(item.count, "tool")))
+			line += c.theme.Muted.Render(fmt.Sprintf("%*s", c.shareWidth+c.countWidth, Count(item.count, "tool")))
 		}
 
 		lines = append(lines, line)

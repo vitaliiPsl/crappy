@@ -8,13 +8,14 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestPromptAcceptsChoiceAndCustomAnswer(t *testing.T) {
 	request := interaction.Request{ID: "request", Question: interaction.Question{
 		Text: "Which deadline?", Choices: []interaction.Choice{{ID: "soon", Label: "As soon as possible"}},
 	}}
-	model := New()
+	model := New(theme.Default())
 	model.Add(request)
 	model.SetSize(60, 10)
 
@@ -39,7 +40,7 @@ func TestPromptAcceptsChoiceAndCustomAnswer(t *testing.T) {
 }
 
 func TestOpenQuestionDoesNotSubmitEmptyAnswer(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.Add(interaction.Request{ID: "request", Question: interaction.Question{Text: "Which deadline?"}})
 
 	if command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); command != nil {
@@ -55,7 +56,7 @@ func TestOpenQuestionDoesNotSubmitEmptyAnswer(t *testing.T) {
 }
 
 func TestPromptModesPreserveDraftAndAdvanceQuestions(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	first := interaction.Request{ID: "first", Question: interaction.Question{
 		Text: "Which deadline?", Choices: []interaction.Choice{{ID: "soon", Label: "Soon"}},
 	}}

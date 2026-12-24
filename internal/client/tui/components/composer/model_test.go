@@ -9,10 +9,11 @@ import (
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/commands"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/composer"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestSubmitPreservesInputUntilReset(t *testing.T) {
-	model := composer.New(commands.New().Match)
+	model := composer.New(theme.Default(), commands.New().Match)
 	model.Focus()
 	model.Update(tea.PasteMsg{Content: "hello"})
 
@@ -36,7 +37,7 @@ func TestSubmitPreservesInputUntilReset(t *testing.T) {
 }
 
 func TestViewUsesAvailableWidth(t *testing.T) {
-	model := composer.New(commands.New().Match)
+	model := composer.New(theme.Default(), commands.New().Match)
 	model.SetSize(80, 12)
 
 	if width := lipgloss.Width(model.View()); width != 80 {
@@ -45,7 +46,7 @@ func TestViewUsesAvailableWidth(t *testing.T) {
 }
 
 func TestOversizedPastePreservesDraft(t *testing.T) {
-	model := composer.New(commands.New().Match)
+	model := composer.New(theme.Default(), commands.New().Match)
 	model.Focus()
 	model.SetSize(60, 12)
 	model.Update(tea.PasteMsg{Content: "draft"})

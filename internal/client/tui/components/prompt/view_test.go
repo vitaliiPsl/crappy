@@ -16,7 +16,7 @@ import (
 func TestPromptFillsComposerBackground(t *testing.T) {
 	for _, state := range []string{"choices", "editing", "multiline", "collapsed", "queued", "submitting"} {
 		t.Run(state, func(t *testing.T) {
-			model := New()
+			model := New(theme.Default())
 			model.Add(interaction.Request{ID: "request", Question: interaction.Question{
 				Text: "Which topic?", Choices: []interaction.Choice{
 					{ID: "architecture", Label: "Architecture", Description: "Trace components and data flow."},
@@ -43,7 +43,7 @@ func TestPromptFillsComposerBackground(t *testing.T) {
 			screen := uv.NewScreenBuffer(60, lipgloss.Height(view))
 			uv.NewStyledString(view).Draw(screen, screen.Bounds())
 
-			red, green, blue, alpha := theme.Default.SurfaceAlt.RGBA()
+			red, green, blue, alpha := theme.Default().Surface.GetBackground().RGBA()
 			for y := 0; y < screen.Height(); y++ {
 				for x := 0; x < screen.Width(); x++ {
 					cell := screen.CellAt(x, y)
@@ -62,7 +62,7 @@ func TestPromptFillsComposerBackground(t *testing.T) {
 }
 
 func TestPromptKeepsEditorVisibleWhileBodyScrolls(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.Add(interaction.Request{ID: "request", Question: interaction.Question{
 		Text: "Beginning of context\n" + strings.Repeat("More context\n", 30) + "End of context",
 	}})
@@ -92,7 +92,7 @@ func TestPromptKeepsEditorVisibleWhileBodyScrolls(t *testing.T) {
 }
 
 func TestPanelShowsOnlySelectedDescription(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 	model.Add(interaction.Request{ID: "request", Question: interaction.Question{
 		Text: "Which topic?", Choices: []interaction.Choice{
 			{ID: "architecture", Label: "Architecture", Description: "Trace components and data flow."},

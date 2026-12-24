@@ -6,6 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 const headingHeight = 2
@@ -15,6 +16,7 @@ type Cancel struct {
 }
 
 type Model struct {
+	theme    *theme.Theme
 	entries  []execution.Record
 	open     bool
 	selected int
@@ -23,8 +25,8 @@ type Model struct {
 	height   int
 }
 
-func New() Model {
-	return Model{width: 80, height: 16}
+func New(palette *theme.Theme) Model {
+	return Model{theme: palette, width: 80, height: 16}
 }
 
 func (m Model) Opened() bool {

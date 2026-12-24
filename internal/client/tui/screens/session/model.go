@@ -18,6 +18,8 @@ import (
 	promptview "github.com/vitaliipsl/crappy/internal/client/tui/components/prompt"
 	queueview "github.com/vitaliipsl/crappy/internal/client/tui/components/queue"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript/render"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 	"github.com/vitaliipsl/crappy/internal/service"
 )
 
@@ -45,7 +47,27 @@ type Services struct {
 	ListMCPServers func(context.Context) ([]service.MCPServer, error)
 }
 
+type options struct {
+	theme     *theme.Theme
+	rendering string
+}
+
+type Option func(*options)
+
+func WithTheme(palette *theme.Theme) Option {
+	return func(o *options) {
+		o.theme = palette
+	}
+}
+
+func WithRendering(format string) Option {
+	return func(o *options) {
+		o.rendering = format
+	}
+}
+
 type Model struct {
+	theme  *theme.Theme
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -74,22 +96,33 @@ type Model struct {
 	height     int
 }
 
-func New(ctx context.Context, services Services, sessionID string) *Model {
+func New(ctx context.Context, services Services, sessionID string, opts ...Option) *Model {
+	var config options
+
+	for _, option := range opts {
+		option(&config)
+	}
+
+	if config.theme == nil {
+		config.theme = theme.Default()
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 
 	model := &Model{
+		theme:      config.theme,
 		ctx:        ctx,
 		cancel:     cancel,
 		services:   services,
 		sessionID:  sessionID,
 		loading:    make(map[string]bool),
 		spinner:    spinner.New(spinner.WithSpinner(spinner.MiniDot)),
-		transcript: transcript.New(),
-		prompt:     promptview.New(),
-		queue:      queueview.New(),
+		transcript: transcript.New(render.New(config.theme, config.rendering)),
+		prompt:     promptview.New(config.theme),
+		queue:      queueview.New(config.theme),
 	}
 	model.commands = model.newCommands()
-	model.composer = composer.New(model.commands.Match)
+	model.composer = composer.New(config.theme, model.commands.Match)
 
 	return model
 }

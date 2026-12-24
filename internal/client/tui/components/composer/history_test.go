@@ -7,10 +7,11 @@ import (
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/commands"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/composer"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestHistoryRestoresDraftAndRespectsMultilineEditing(t *testing.T) {
-	m := composer.New(commands.New().Match)
+	m := composer.New(theme.Default(), commands.New().Match)
 	m.SetSize(60, 12)
 	m.Focus()
 	m.Accepted("first")

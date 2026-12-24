@@ -14,10 +14,11 @@ import (
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	sessionscreen "github.com/vitaliipsl/crappy/internal/client/tui/screens/session"
 	sessionsscreen "github.com/vitaliipsl/crappy/internal/client/tui/screens/sessions"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
-func Run(ctx context.Context, client *api.Client, directory string) error {
+func Run(ctx context.Context, client *api.Client, directory string, config Config) error {
 	sessions, err := client.Sessions.List(ctx)
 	if err != nil {
 		return err
@@ -37,7 +38,9 @@ func Run(ctx context.Context, client *api.Client, directory string) error {
 		ListMCPServers: client.MCP.ListServers,
 	}
 
+	palette := theme.New(config.Theme, config.Colors)
 	root := newModel(
+		palette,
 		routes.Session(sessionID),
 		map[navigation.RouteName]navigation.Factory{
 			routes.SessionName: func(route navigation.Route) tea.Model {
@@ -45,6 +48,8 @@ func Run(ctx context.Context, client *api.Client, directory string) error {
 					ctx,
 					services,
 					route.Param(routes.ParamSessionID),
+					sessionscreen.WithTheme(palette),
+					sessionscreen.WithRendering(config.Rendering),
 				)
 			},
 			routes.SessionsName: func(route navigation.Route) tea.Model {
@@ -52,6 +57,7 @@ func Run(ctx context.Context, client *api.Client, directory string) error {
 					ctx,
 					client.Sessions,
 					route.Param(routes.ParamSessionID),
+					palette,
 				)
 			},
 		},

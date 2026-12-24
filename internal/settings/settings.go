@@ -3,6 +3,7 @@ package settings
 import (
 	"github.com/vitaliiPsl/crappy-adk/x/retry"
 
+	"github.com/vitaliipsl/crappy/internal/client/tui"
 	"github.com/vitaliipsl/crappy/internal/mcp"
 	"github.com/vitaliipsl/crappy/internal/memory"
 	"github.com/vitaliipsl/crappy/internal/model"
@@ -28,6 +29,8 @@ type Settings struct {
 	Memory          memory.Config    `yaml:"memory"`
 	Scheduling      schedule.Config  `yaml:"scheduling"`
 	Providers       []model.Provider `yaml:"providers" validate:"min=1,unique=ID,dive"`
+
+	TUI tui.Config `yaml:"tui"`
 }
 
 func defaults() Settings {
@@ -41,5 +44,7 @@ func defaults() Settings {
 		Memory:          memory.DefaultConfig(),
 		Scheduling:      schedule.DefaultConfig(),
 		Providers:       model.DefaultProviders(),
+
+		TUI: tui.DefaultConfig(),
 	}
 }

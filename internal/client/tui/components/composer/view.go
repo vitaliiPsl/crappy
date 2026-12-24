@@ -5,29 +5,31 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 const maxMenuRows = 8
 
 func (m Model) View() string {
 	body := strings.TrimRight(m.input.View(), "\n")
-	input := composerStyle.
+	input := m.theme.Surface.
 		Width(max(m.width, 1)).
 		Padding(composerPaddingY, composerPaddingX).
 		Render(body)
 
 	if m.warning != "" {
-		return warningStyle.Render(ansi.Truncate(m.warning, m.width, "…")) + "\n" + input
+		return m.theme.Warning.Render(ansi.Truncate(m.warning, m.width, "…")) + "\n" + input
 	}
 
 	if !m.Suggesting() {
 		return input
 	}
 
-	return m.menu.render(m.width, m.height-m.input.Height()) + input
+	return m.menu.render(m.theme, m.width, m.height-m.input.Height()) + input
 }
 
-func (m menu) render(width, available int) string {
+func (m menu) render(palette *theme.Theme, width, available int) string {
 	rows := min(len(m.items), available, maxMenuRows)
 	if rows <= 0 {
 		return ""
@@ -39,9 +41,9 @@ func (m menu) render(width, available int) string {
 	for i := start; i < start+rows; i++ {
 		item := m.items[i]
 
-		marker, style := "  ", commandStyle
+		marker, style := "  ", palette.Subtle
 		if i == m.selected {
-			marker, style = "› ", selectedStyle
+			marker, style = "› ", palette.Primary.Bold(true)
 		}
 
 		label := fmt.Sprintf("%s/%-10s %s", marker, item.Name, item.Description)

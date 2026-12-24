@@ -1,7 +1,6 @@
 package transcript
 
 import (
-	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/viewport"
@@ -11,81 +10,113 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript/render"
 )
 
-type block interface {
-	render(width int) string
+type block struct {
+	execution *execution
+	command   *entry
+}
+
+type entry struct {
+	message     kit.Message
+	output      report.Output
+	cachedWidth int
+	cachedText  string
 }
 
 type Model struct {
 	viewport      viewport.Model
+	renderer      render.Renderer
 	blocks        []block
 	lastExecution *execution
-	width         int
-	height        int
 
-	content string
-	view    string
+	follow bool
+	dirty  bool
+	view   string
 }
 
-func New() Model {
+func New(renderer render.Renderer) Model {
 	viewport := viewport.New()
 	viewport.SoftWrap = true
 
-	return Model{viewport: viewport}
+	return Model{
+		viewport: viewport,
+		renderer: renderer,
+		follow:   true,
+		dirty:    true,
+	}
 }
 
 func (m *Model) Update(message tea.Msg) tea.Cmd {
 	var command tea.Cmd
 
 	m.viewport, command = m.viewport.Update(message)
+	m.follow = m.viewport.AtBottom()
 	m.view = ""
 
 	return command
 }
 
 func (m *Model) View() string {
-	if m.view != "" {
-		return m.view
-	}
+	if m.dirty {
+		m.viewport.SetContent(m.render())
 
-	if content := m.render(); content != m.content {
-		m.content = content
-
-		follow := m.viewport.AtBottom()
-		m.viewport.SetContent(content)
-
-		if follow {
+		if m.follow {
 			m.viewport.GotoBottom()
+		} else {
+			m.follow = m.viewport.AtBottom()
 		}
+
+		m.dirty = false
+		m.view = ""
 	}
 
-	m.view = m.viewport.View()
+	if m.view == "" {
+		m.view = m.viewport.View()
+	}
 
 	return m.view
 }
 
 func (m *Model) Activity() string {
-	if m.lastExecution == nil {
+	e := m.lastExecution
+	if e == nil {
 		return ""
 	}
 
-	return m.lastExecution.activity()
+	switch e.status {
+	case executionFinished:
+		return ""
+	case executionCompacting:
+		return "Compacting context"
+	}
+
+	if activity := e.stream.activity(); activity != "" {
+		return activity
+	}
+
+	for _, part := range e.lastReply {
+		if part.Type == kit.ContentTypeToolCall && part.ToolCall != nil {
+			return m.renderer.ToolActivity(*part.ToolCall)
+		}
+	}
+
+	return ""
 }
 
 func (m *Model) SetSize(width, height int) {
 	width = max(width, 1)
 	height = max(height, 1)
 
-	if width == m.width && height == m.height {
+	if width == m.viewport.Width() && height == m.viewport.Height() {
 		return
 	}
 
-	m.width = width
-	m.height = height
-	m.viewport.SetWidth(m.width)
-	m.viewport.SetHeight(m.height)
-	m.view = ""
+	m.viewport.SetWidth(width)
+	m.viewport.SetHeight(height)
+
+	m.dirty = true
 }
 
 func (m *Model) Start(executionID string) {
@@ -98,20 +129,26 @@ func (m *Model) Append(executionID string, message kit.Message) {
 
 // AppendCommand appends styled TUI output; callers must sanitize external text.
 func (m *Model) AppendCommand(name string, output report.Output) {
-	m.blocks = append(m.blocks, newCommandOutput(name, output))
-	m.view = ""
+	command := &entry{output: m.renderer.Command(name, output)}
+	m.blocks = append(m.blocks, block{command: command})
+	m.dirty = true
 }
 
 func (m *Model) Apply(executionID string, event kit.AgentEvent) {
-	m.editExecution(executionID).apply(event)
+	m.editExecution(executionID).stream.apply(event)
 }
 
 func (m *Model) StartCompaction(executionID string) {
-	m.editExecution(executionID).startCompaction()
+	m.editExecution(executionID).status = executionCompacting
 }
 
 func (m *Model) AppendCompaction(executionID string, generated compaction.Compaction) {
-	m.editExecution(executionID).appendCompaction(generated)
+	run := m.editExecution(executionID)
+	if run.status == executionCompacting {
+		run.status = executionRunning
+	}
+
+	run.history = append(run.history, &entry{output: m.renderer.Compaction(generated)})
 }
 
 func (m *Model) Finish(executionID string, elapsed time.Duration) {
@@ -119,30 +156,15 @@ func (m *Model) Finish(executionID string, elapsed time.Duration) {
 }
 
 func (m *Model) editExecution(id string) *execution {
-	m.view = ""
+	m.dirty = true
 
 	if m.lastExecution != nil && m.lastExecution.id == id {
 		return m.lastExecution
 	}
 
 	created := newExecution(id)
-	m.blocks = append(m.blocks, created)
+	m.blocks = append(m.blocks, block{execution: created})
 	m.lastExecution = created
 
 	return created
-}
-
-func (m *Model) render() string {
-	sections := make([]string, 0, len(m.blocks))
-	for _, value := range m.blocks {
-		if rendered := value.render(m.width); rendered != "" {
-			sections = append(sections, rendered)
-		}
-	}
-
-	if len(sections) == 0 {
-		return renderEmpty(m.width, m.height)
-	}
-
-	return strings.Join(sections, sectionSeparator)
 }

@@ -1,10 +1,6 @@
 package session
 
-import (
-	"charm.land/lipgloss/v2"
-
-	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
-)
+import "charm.land/lipgloss/v2"
 
 const (
 	pagePaddingHorizontal  = 2
@@ -17,9 +13,4 @@ var (
 			PaddingLeft(pagePaddingHorizontal).
 			PaddingRight(pagePaddingHorizontal)
 	transcriptAreaStyle = lipgloss.NewStyle().MarginBottom(transcriptMarginBottom)
-	headerStyle         = lipgloss.NewStyle().Foreground(theme.Default.Subtle).MarginBottom(headerMarginBottom)
-	errorStyle          = lipgloss.NewStyle().Foreground(theme.Default.Error)
-	workingStyle        = lipgloss.NewStyle().Foreground(theme.Default.Primary)
-	statusDetailStyle   = lipgloss.NewStyle().Foreground(theme.Default.Subtle)
-	noticeStyle         = lipgloss.NewStyle().Foreground(theme.Default.Warning)
 )

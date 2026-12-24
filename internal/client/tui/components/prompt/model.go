@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 type mode int
@@ -30,6 +31,8 @@ type Cancel struct {
 }
 
 type Model struct {
+	theme           *theme.Theme
+	surface         lipgloss.Style
 	requests        []interaction.Request
 	input           textarea.Model
 	body            viewport.Model
@@ -42,7 +45,7 @@ type Model struct {
 	height          int
 }
 
-func New() Model {
+func New(palette *theme.Theme) Model {
 	input := textarea.New()
 	input.Prompt = "> "
 	input.Placeholder = "Type your answer…"
@@ -56,12 +59,19 @@ func New() Model {
 
 		return ""
 	})
-	input.SetStyles(editorStyles(input.Styles()))
+	input.SetStyles(palette.Editor(input.Styles()))
 
 	body := viewport.New()
 	body.SoftWrap = false
 
-	return Model{input: input, body: body, width: 80, height: 16}
+	return Model{
+		theme:   palette,
+		surface: palette.Surface.Padding(1),
+		input:   input,
+		body:    body,
+		width:   80,
+		height:  16,
+	}
 }
 
 func (m Model) Active() bool {
@@ -134,8 +144,8 @@ func (m *Model) EndSubmit(requestID string) {
 
 func (m *Model) SetSize(width, height int) {
 	m.width, m.height = max(1, width), max(5, height)
-	m.input.SetWidth(max(1, m.width-surfaceStyle.GetHorizontalFrameSize()))
-	available := m.height - surfaceStyle.GetVerticalFrameSize() - lipgloss.Height(m.caption())
+	m.input.SetWidth(max(1, m.width-m.surface.GetHorizontalFrameSize()))
+	available := m.height - m.surface.GetVerticalFrameSize() - lipgloss.Height(m.caption())
 
 	separator := 0
 	if available >= 3 {

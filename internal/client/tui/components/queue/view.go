@@ -20,7 +20,7 @@ import (
 const interruptedLabel = "Interrupted"
 
 func (m Model) View() string {
-	lines := []string{headingStyle.Render("Pending work"), ""}
+	lines := []string{m.theme.Primary.Bold(true).Render("Pending work"), ""}
 
 	interrupted := len(m.entries) > 0 && m.entries[0].Status == execution.Interrupted
 
@@ -30,14 +30,14 @@ func (m Model) View() string {
 	}
 
 	if len(m.entries) == 0 {
-		lines = append(lines, textStyle.Render("No pending work"))
+		lines = append(lines, m.theme.Subtle.Render("No pending work"))
 	}
 
 	end := min(len(m.entries), m.offset+m.rows())
 	for i := m.offset; i < end; i++ {
-		marker, style := "  ", textStyle
+		marker, style := "  ", m.theme.Subtle
 		if i == m.selected {
-			marker, style = "› ", selectedStyle
+			marker, style = "› ", m.theme.Text.Bold(true)
 		}
 
 		position := fmt.Sprint(i + 1)
@@ -62,7 +62,7 @@ func (m Model) Shortcuts(cancellable bool) string {
 
 	values = append(values, hints.Hint{Key: "Esc", Label: "Back"})
 
-	return hints.Render(m.width, values...)
+	return hints.Render(m.theme, m.width, values...)
 }
 
 func executionLabel(record execution.Record) string {

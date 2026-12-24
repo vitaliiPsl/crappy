@@ -6,10 +6,12 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestRenderIncludesHintsAndFitsWidth(t *testing.T) {
-	view := Render(40,
+	view := Render(theme.Default(), 40,
 		Hint{Key: "Enter", Label: "Open"},
 		Hint{Key: "Esc", Label: "Back"},
 	)
@@ -24,7 +26,7 @@ func TestRenderIncludesHintsAndFitsWidth(t *testing.T) {
 }
 
 func TestRenderKeepsShortcutLabelsTogether(t *testing.T) {
-	view := Render(20, Hint{Key: "Enter", Label: "Open"}, Hint{Key: "Esc", Label: "Back"})
+	view := Render(theme.Default(), 20, Hint{Key: "Enter", Label: "Open"}, Hint{Key: "Esc", Label: "Back"})
 
 	lines := strings.Split(ansi.Strip(view), "\n")
 	if len(lines) != 2 || strings.TrimSpace(lines[0]) != "Enter Open" || strings.TrimSpace(lines[1]) != "Esc Back" {

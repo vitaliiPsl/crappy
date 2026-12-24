@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/commands"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 const (
@@ -27,6 +28,7 @@ type Submit struct {
 type CommandMatcher func(prefix string) []commands.Command
 
 type Model struct {
+	theme   *theme.Theme
 	input   textarea.Model
 	width   int
 	height  int
@@ -36,7 +38,7 @@ type Model struct {
 	warning string
 }
 
-func New(match CommandMatcher) Model {
+func New(palette *theme.Theme, match CommandMatcher) Model {
 	input := textarea.New()
 	input.Prompt = composerPrompt
 	input.Placeholder = composerPlaceholder
@@ -51,9 +53,9 @@ func New(match CommandMatcher) Model {
 
 		return ""
 	})
-	input.SetStyles(composerStyles(input.Styles()))
+	input.SetStyles(palette.Editor(input.Styles()))
 
-	return Model{input: input, match: match, height: composerMaxHeight}
+	return Model{theme: palette, input: input, match: match, height: composerMaxHeight}
 }
 
 func (m *Model) Init() tea.Cmd {

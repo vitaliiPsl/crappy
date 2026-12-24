@@ -1,20 +1,24 @@
 package transcript
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
+	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript/render"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestDurableMessageReplacesStream(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.Apply("execution-1", kit.NewAgentContentDeltaEvent(kit.NewTextContent("partial")))
 	model.Append("execution-1", kit.NewModelMessage(kit.NewTextContent("complete")))
@@ -26,7 +30,7 @@ func TestDurableMessageReplacesStream(t *testing.T) {
 }
 
 func TestActivityFollowsStreamAndCommittedToolCalls(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	check := func(want string) {
 		t.Helper()
 
@@ -60,7 +64,7 @@ func TestActivityFollowsStreamAndCommittedToolCalls(t *testing.T) {
 func TestToolCallAndResultRenderTogether(t *testing.T) {
 	call := kit.NewToolCall("call-1", "bash", map[string]any{"command": "go test ./..."})
 	result := kit.NewToolResult(call, kit.ToolOutput{}, nil)
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.Append("execution-1", kit.NewModelMessage(kit.NewToolCallContent(call)))
 	model.Append("execution-1", kit.NewToolMessage(kit.NewToolResultContent(result)))
@@ -71,50 +75,31 @@ func TestToolCallAndResultRenderTogether(t *testing.T) {
 	}
 }
 
-func TestFinishedExecutionCachesItsRender(t *testing.T) {
-	model := New()
-	model.SetSize(80, 20)
-	model.Start("execution-1")
-	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
-	model.Finish("execution-1", 0)
+func TestCommandReflowsOnlyOnWidthChange(t *testing.T) {
+	var widths []int
 
+	model := New(render.NewPlain(theme.Default()))
+	model.SetSize(80, 20)
+	model.AppendCommand("help", func(width int) string {
+		widths = append(widths, width)
+
+		return "help"
+	})
 	_ = model.View()
 
-	finished := model.lastExecution
-	if finished.width != 80 {
-		t.Fatalf("cached width = %d, want 80", finished.width)
-	}
-
-	finished.rendered = "SENTINEL"
-
-	if !strings.Contains(model.render(), "SENTINEL") {
-		t.Fatal("render() did not reuse the finished execution's cache")
-	}
-
-	model.SetSize(90, 20)
-
-	if strings.Contains(model.render(), "SENTINEL") {
-		t.Fatal("render() reused a cached execution at a different width")
-	}
-}
-
-func TestActiveExecutionIsNotCached(t *testing.T) {
-	model := New()
-	model.SetSize(80, 20)
-	model.Start("execution-1")
-	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
-
+	model.Apply("run", kit.NewAgentContentDeltaEvent(kit.NewTextContent("partial")))
+	model.SetSize(80, 24)
+	_ = model.View()
+	model.SetSize(90, 24)
 	_ = model.View()
 
-	model.lastExecution.rendered = "SENTINEL"
-
-	if strings.Contains(model.render(), "SENTINEL") {
-		t.Fatal("render() reused a cache for a running execution")
+	if len(widths) != 2 || widths[0] != 78 || widths[1] != 88 {
+		t.Fatalf("rendered at widths %v, want [78 88]", widths)
 	}
 }
 
 func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.Start("work")
 	model.Append("work", kit.NewUserMessage(kit.NewTextContent("original task")))
@@ -146,7 +131,7 @@ func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
 }
 
 func TestFinishDiscardsStreamedOutput(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.Start("execution-1")
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
@@ -168,7 +153,7 @@ func TestFinishDiscardsStreamedOutput(t *testing.T) {
 }
 
 func TestExecutionsAreSeparate(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 
 	model.Start("execution-1")
@@ -189,7 +174,7 @@ func TestExecutionsAreSeparate(t *testing.T) {
 }
 
 func TestCompactionActivityAndResult(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.StartCompaction("execution-1")
 
@@ -210,7 +195,7 @@ func TestCompactionActivityAndResult(t *testing.T) {
 
 	view := model.View()
 	if model.Activity() != "" ||
-		!strings.Contains(view, compactionLabel) ||
+		!strings.Contains(view, "Context compacted") ||
 		!strings.Contains(view, "120.4k → 850 tokens") ||
 		!strings.Contains(view, "kept 3 messages") {
 		t.Fatalf("view = %q, want completed compaction", view)
@@ -218,7 +203,7 @@ func TestCompactionActivityAndResult(t *testing.T) {
 }
 
 func TestFinishClearsPendingCompaction(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.StartCompaction("execution-1")
 	model.Finish("execution-1", 0)
@@ -229,7 +214,7 @@ func TestFinishClearsPendingCompaction(t *testing.T) {
 }
 
 func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 40)
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("question")))
 	model.Apply("execution-1", kit.NewAgentContentDeltaEvent(kit.NewTextContent("partial")))
@@ -256,7 +241,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 }
 
 func TestCommandOutputUsesTranscriptScrolling(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(40, 8)
 	model.AppendCommand("context", report.Text(strings.Repeat("first page\n", 20)+strings.Repeat("last page\n", 20)))
 
@@ -274,7 +259,7 @@ func TestCommandOutputUsesTranscriptScrolling(t *testing.T) {
 }
 
 func TestCommandOutputFitsWidthAndPreservesStyles(t *testing.T) {
-	model := New()
+	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(20, 30)
 
 	highlight := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFCB6B")).Bold(true).Render("highlight")
@@ -287,5 +272,158 @@ func TestCommandOutputFitsWidthAndPreservesStyles(t *testing.T) {
 
 	if width := lipgloss.Width(view); width > 20 {
 		t.Fatalf("command output width = %d, want at most 20", width)
+	}
+}
+
+func TestToolResultUpdatesExistingOutput(t *testing.T) {
+	model := New(render.NewPlain(theme.Default()))
+	model.SetSize(80, 15)
+
+	call := kit.NewToolCall("1", "read", map[string]any{"path": "main.go"})
+	model.Append("run", kit.NewModelMessage(kit.NewToolCallContent(call)))
+	_ = model.View()
+
+	result := kit.NewToolResult(call, kit.ToolOutput{}, errors.New("file\x1b[2J missing"))
+	model.Append("run", kit.NewToolMessage(kit.NewToolResultContent(result)))
+
+	view := model.View()
+	if strings.Count(view, "main.go") != 1 || !strings.Contains(view, "file missing") || strings.Contains(view, "\x1b[2J") {
+		t.Fatalf("unexpected tool output: %q", view)
+	}
+}
+
+func TestTranscriptFollowsOutputUntilScrolledUp(t *testing.T) {
+	model := New(render.NewPlain(theme.Default()))
+	model.SetSize(60, 12)
+	model.AppendCommand("context", report.Text(strings.Repeat("first page\n", 20)+"last line"))
+	_ = model.View()
+
+	model.SetSize(40, 6)
+
+	if view := model.View(); !strings.Contains(view, "last line") {
+		t.Fatalf("lost the end on resize: %q", view)
+	}
+
+	model.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	before := model.View()
+	model.Apply("run", kit.NewAgentContentDeltaEvent(kit.NewTextContent("new text")))
+
+	if view := model.View(); view != before || strings.Contains(view, "new text") {
+		t.Fatalf("streaming moved the viewport: %q", view)
+	}
+}
+
+func TestToolResultOnlyInvalidatesTheMessageContainingItsCall(t *testing.T) {
+	model := New(render.NewPlain(theme.Default()))
+	model.SetSize(80, 24)
+	model.Append("run", kit.NewModelMessage(kit.NewTextContent("first")))
+
+	call := kit.NewToolCall("call", "read", map[string]any{"path": "README.md"})
+	message := kit.NewModelMessage(kit.NewTextContent("second"), kit.NewToolCallContent(call))
+	model.Append("run", message)
+	_ = model.View()
+
+	result := kit.NewToolResult(kit.ToolCall{ID: call.ID}, kit.ToolOutput{}, errors.New("not found"))
+	model.Append("run", kit.NewToolMessage(kit.NewToolResultContent(result)))
+
+	history := model.lastExecution.history
+	if history[0].cachedWidth != 80 || history[1].cachedWidth != 0 {
+		t.Fatal("only the second message should need rendering")
+	}
+
+	view := model.View()
+
+	if len(message.ToolCalls()) != 1 || len(message.ToolResults()) != 0 {
+		t.Fatal("transcript changed the caller's message")
+	}
+
+	if strings.Count(view, "README.md") != 1 || !strings.Contains(view, "not found") {
+		t.Fatalf("unexpected tool output: %q", view)
+	}
+}
+
+func TestAssistantMarkdown(t *testing.T) {
+	model := New(render.NewMarkdown(theme.Default()))
+	model.SetSize(72, 24)
+
+	reply := strings.Join([]string{
+		"## Result",
+		"**Changed** `main.go` and *verified* it.",
+		"- Build\n- Test",
+		"```go\nfunc main() {\n    run()\n}\n```",
+		"| Check | Result |\n| --- | --- |\n| Tests | Passed |",
+		"[Details](https://example.org/report)",
+	}, "\n\n")
+	model.Append("run", kit.NewModelMessage(kit.NewTextContent(reply)))
+	model.Finish("run", 0)
+
+	view := ansi.Strip(model.View())
+	for _, want := range []string{
+		"Result", "Changed main.go and verified it.", "• Build", "• Test",
+		"func main() {", "    run()", "Check", "Tests", "Passed", "https://example.org/report",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in transcript:\n%s", want, view)
+		}
+	}
+
+	for _, marker := range []string{"## ", "**", "`", "| ---", "[Details]"} {
+		if strings.Contains(view, marker) {
+			t.Fatalf("unrendered %q in transcript:\n%s", marker, view)
+		}
+	}
+
+	model.SetSize(35, 40)
+
+	narrow := ansi.Strip(model.View())
+	if lipgloss.Width(narrow) > 35 || !strings.Contains(narrow, "Passed") {
+		t.Fatalf("table did not reflow after resize:\n%s", narrow)
+	}
+}
+
+func TestMarkdownOnlyFormatsCompletedAssistantText(t *testing.T) {
+	model := New(render.NewMarkdown(theme.Default()))
+	model.SetSize(60, 12)
+	model.Append("run", kit.NewUserMessage(kit.NewTextContent("Keep **this** literal")))
+	model.Apply("run", kit.NewAgentContentDeltaEvent(kit.NewTextContent("**Partial")))
+
+	if view := ansi.Strip(model.View()); !strings.Contains(view, "**Partial") {
+		t.Fatalf("missing unfinished text: %q", view)
+	}
+
+	model.Append("run", kit.NewModelMessage(kit.NewTextContent("**Complete**")))
+
+	view := ansi.Strip(model.View())
+	if !strings.Contains(view, "Keep **this** literal") || strings.Contains(view, "Partial") ||
+		strings.Contains(view, "**Complete**") || strings.Count(view, "Complete") != 1 {
+		t.Fatalf("unexpected transcript: %q", view)
+	}
+}
+
+type testRenderer struct {
+	*render.Plain
+}
+
+func (r testRenderer) Message(_ kit.Message, width int) string {
+	return strings.Repeat("=", width)
+}
+
+func (r testRenderer) ToolActivity(call kit.ToolCall) string {
+	return "Inspecting " + call.Name
+}
+
+func TestTranscriptUsesInjectedRenderer(t *testing.T) {
+	model := New(testRenderer{render.NewPlain(theme.Default())})
+	model.SetSize(40, 10)
+
+	call := kit.NewToolCall("1", "read", nil)
+	model.Append("run", kit.NewModelMessage(kit.NewToolCallContent(call)))
+
+	if got := model.Activity(); got != "Inspecting read" {
+		t.Fatalf("activity = %q", got)
+	}
+
+	if view := model.View(); !strings.Contains(view, strings.Repeat("=", 40)) {
+		t.Fatalf("custom message missing from %q", view)
 	}
 }

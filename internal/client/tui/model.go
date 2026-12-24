@@ -8,14 +8,17 @@ import (
 )
 
 type model struct {
+	theme     *theme.Theme
 	navigator *navigation.Model
 }
 
 func newModel(
+	palette *theme.Theme,
 	initial navigation.Route,
 	factories map[navigation.RouteName]navigation.Factory,
 ) model {
 	return model{
+		theme:     palette,
 		navigator: navigation.New(initial, factories),
 	}
 }
@@ -39,7 +42,8 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) View() tea.View {
 	view := m.navigator.View()
 	view.AltScreen = true
-	view.ForegroundColor = theme.Default.Text
+	view.ForegroundColor = m.theme.Text.GetForeground()
+	view.BackgroundColor = m.theme.Background
 	view.MouseMode = tea.MouseModeCellMotion
 
 	return view

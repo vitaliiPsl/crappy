@@ -53,7 +53,7 @@ func (m *Model) showContext() tea.Cmd {
 			return nil, err
 		}
 
-		return report.Context(data), nil
+		return report.Context(m.theme, data), nil
 	})
 }
 
@@ -64,7 +64,7 @@ func (m *Model) showMCP() tea.Cmd {
 			return nil, err
 		}
 
-		return report.Text(report.MCP(servers)), nil
+		return report.Text(report.MCP(m.theme, servers)), nil
 	})
 }
 

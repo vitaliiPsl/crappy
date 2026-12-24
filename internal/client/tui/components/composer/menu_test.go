@@ -8,6 +8,7 @@ import (
 
 	"github.com/vitaliipsl/crappy/internal/client/tui/commands"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/composer"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestComposerMatchesOnlySlashCommandPrefixes(t *testing.T) {
@@ -15,7 +16,7 @@ func TestComposerMatchesOnlySlashCommandPrefixes(t *testing.T) {
 
 	var prefixes []string
 
-	model := composer.New(func(prefix string) []commands.Command {
+	model := composer.New(theme.Default(), func(prefix string) []commands.Command {
 		prefixes = append(prefixes, prefix)
 
 		return nil

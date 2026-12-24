@@ -9,6 +9,7 @@ import (
 
 	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/client"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 	"github.com/vitaliipsl/crappy/internal/service"
 )
 
@@ -32,6 +33,7 @@ type Sessions interface {
 }
 
 type Model struct {
+	theme  *theme.Theme
 	ctx    context.Context
 	cancel context.CancelFunc
 	store  Sessions
@@ -50,14 +52,20 @@ type Model struct {
 	height int
 }
 
-func New(ctx context.Context, store Sessions, currentID string) *Model {
+func New(ctx context.Context, store Sessions, currentID string, palette *theme.Theme) *Model {
 	ctx, cancel := context.WithCancel(ctx)
 
 	input := textinput.New()
+	styles := input.Styles()
+	styles.Focused.Prompt = palette.Primary
+	styles.Focused.Text = palette.Text
+	styles.Cursor.Color = palette.Primary.GetForeground()
+	input.SetStyles(styles)
 	input.Prompt = "Rename  "
 	input.CharLimit = client.SessionTitleLimit
 
 	return &Model{
+		theme:     palette,
 		ctx:       ctx,
 		cancel:    cancel,
 		store:     store,

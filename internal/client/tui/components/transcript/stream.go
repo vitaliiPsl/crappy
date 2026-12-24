@@ -12,6 +12,10 @@ func newStream() stream {
 }
 
 func (s *stream) apply(event kit.AgentEvent) {
+	if event.Content == nil || event.Content.Type == kit.ContentTypeToolResult {
+		return
+	}
+
 	switch event.Type {
 	case kit.EventContentStarted:
 		s.start(event.Content)
@@ -30,22 +34,12 @@ func (s *stream) reset() {
 }
 
 func (s *stream) start(content *kit.Content) {
-	if content == nil {
-		return
-	}
-
 	s.content = append(s.content, cloneContent(*content))
 	s.active = len(s.content) - 1
 }
 
 func (s *stream) appendDelta(content *kit.Content) {
-	if content == nil {
-		return
-	}
-
-	if s.active < 0 ||
-		s.active >= len(s.content) ||
-		s.content[s.active].Type != content.Type {
+	if !s.matches(content) {
 		s.content = append(s.content, kit.Content{Type: content.Type})
 		s.active = len(s.content) - 1
 	}
@@ -54,20 +48,33 @@ func (s *stream) appendDelta(content *kit.Content) {
 }
 
 func (s *stream) finish(content *kit.Content) {
-	if content == nil {
-		return
-	}
-
 	completed := cloneContent(*content)
-	if s.active >= 0 &&
-		s.active < len(s.content) &&
-		s.content[s.active].Type == content.Type {
+	if s.matches(content) {
 		s.content[s.active] = completed
 	} else {
 		s.content = append(s.content, completed)
 	}
 
 	s.active = -1
+}
+
+func (s *stream) matches(content *kit.Content) bool {
+	return s.active >= 0 && s.content[s.active].Type == content.Type
+}
+
+func (s *stream) activity() string {
+	if s.active < 0 {
+		return ""
+	}
+
+	switch s.content[s.active].Type {
+	case kit.ContentTypeThinking:
+		return "Thinking"
+	case kit.ContentTypeText:
+		return "Writing"
+	default:
+		return ""
+	}
 }
 
 func cloneContent(content kit.Content) kit.Content {

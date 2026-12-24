@@ -31,6 +31,10 @@ func TestLoadFileSeedsDefaults(t *testing.T) {
 		t.Fatalf("seeded providers = %+v", loaded.Providers)
 	}
 
+	if loaded.TUI.Rendering != "markdown" || loaded.TUI.Theme != "dark" {
+		t.Fatalf("default TUI = %+v", loaded.TUI)
+	}
+
 	if !filepath.IsAbs(loaded.CredentialsPath) {
 		t.Fatalf("CredentialsPath = %q, want absolute path", loaded.CredentialsPath)
 	}
@@ -99,6 +103,11 @@ func TestLoadFile(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "settings.yaml")
 	writeSettings(t, path, `
+tui:
+  rendering: plain
+  theme: dracula
+  colors:
+    primary: "#123456"
 scheduling:
   poll_interval: 250ms
 mcp:
@@ -125,6 +134,10 @@ providers:
 
 	if got, want := len(loaded.Providers), 2; got != want {
 		t.Fatalf("providers = %d, want %d", got, want)
+	}
+
+	if loaded.TUI.Rendering != "plain" || loaded.TUI.Theme != "dracula" || loaded.TUI.Colors.Primary != "#123456" {
+		t.Fatalf("TUI = %+v", loaded.TUI)
 	}
 
 	if got, want := loaded.Tools.Timeout, 30*time.Second; got != want {
@@ -158,6 +171,23 @@ providers:
 
 	if got, want := provider.APIKey, "work-key"; got != want {
 		t.Fatalf("provider API key = %q, want %q", got, want)
+	}
+}
+
+func TestLoadFileRejectsInvalidTUISettings(t *testing.T) {
+	for _, contents := range []string{
+		"tui:\n  rendering: unknown\n",
+		"tui:\n  theme: unknown\n",
+		"tui:\n  colors:\n    primary: blue\n",
+		"tui:\n  colors:\n    text: '#abc'\n",
+		"tui:\n  colors:\n    unknown: '#abbccd'\n",
+	} {
+		path := filepath.Join(t.TempDir(), "settings.yaml")
+		writeSettings(t, path, contents)
+
+		if _, err := LoadFile(path); err == nil {
+			t.Errorf("accepted invalid settings %q", contents)
+		}
 	}
 }
 

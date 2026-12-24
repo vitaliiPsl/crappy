@@ -13,6 +13,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/agent"
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
 func TestQueueViewLabelsInterruptedWorkAndFitsSize(t *testing.T) {
@@ -26,7 +27,7 @@ func TestQueueViewLabelsInterruptedWorkAndFitsSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	model := New()
+	model := New(theme.Default())
 	model.SetSize(40, 6)
 	model.SetEntries([]execution.Record{
 		{ID: "first", Executor: agent.ExecutorName, Input: input, Status: execution.Interrupted},
@@ -52,7 +53,7 @@ func TestQueueViewLabelsInterruptedWorkAndFitsSize(t *testing.T) {
 }
 
 func TestQueueViewShowsEmptyQueueWithoutCancel(t *testing.T) {
-	model := New()
+	model := New(theme.Default())
 
 	if view := ansi.Strip(model.View()); !strings.Contains(view, "Pending work") || !strings.Contains(view, "No pending work") {
 		t.Fatalf("empty view = %q", view)

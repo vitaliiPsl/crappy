@@ -6,11 +6,12 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 func TestMCPShowsServerStatus(t *testing.T) {
-	output := ansi.Strip(MCP([]service.MCPServer{
+	output := ansi.Strip(MCP(theme.Default(), []service.MCPServer{
 		{Name: "linear", Status: service.MCPServerConnected, Tools: 70},
 		{Name: "github", Status: service.MCPServerAuthorizationRequired},
 		{Name: "files", Status: service.MCPServerUnavailable, Error: "exec: \"foo\":\nnot found"},
@@ -31,7 +32,7 @@ func TestMCPShowsServerStatus(t *testing.T) {
 		t.Fatalf("unsafe MCP labels: %q", output)
 	}
 
-	if empty := ansi.Strip(MCP(nil)); !strings.Contains(empty, "No MCP servers configured") {
+	if empty := ansi.Strip(MCP(theme.Default(), nil)); !strings.Contains(empty, "No MCP servers configured") {
 		t.Fatalf("empty MCP output = %q", empty)
 	}
 }

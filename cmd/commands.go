@@ -71,7 +71,7 @@ func run(ctx context.Context, args []string) error {
 	case commandStop:
 		return stopDaemon(ctx, manager, os.Stdout)
 	default:
-		return openTerminal(ctx, manager, os.Stdout)
+		return openTerminal(ctx, manager, settings.TUI, os.Stdout)
 	}
 }
 
@@ -95,7 +95,7 @@ func parseCommand(args []string) (string, string, error) {
 	return "", "", errors.New(usage)
 }
 
-func openTerminal(ctx context.Context, manager *daemon.Manager, output io.Writer) error {
+func openTerminal(ctx context.Context, manager *daemon.Manager, config tui.Config, output io.Writer) error {
 	if err := manager.Ensure(ctx); err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func openTerminal(ctx context.Context, manager *daemon.Manager, output io.Writer
 
 	defer client.Close()
 
-	if err := tui.Run(ctx, client, directory); err != nil {
+	if err := tui.Run(ctx, client, directory, config); err != nil {
 		return err
 	}
 

@@ -104,7 +104,7 @@ func (m *Model) headerView() string {
 	details = ansi.Truncate(details, available, "…")
 	gap := width - ansi.StringWidth(details) - ansi.StringWidth(usage)
 
-	return headerStyle.Width(width).Render(details + strings.Repeat(" ", gap) + usage)
+	return m.theme.Subtle.MarginBottom(headerMarginBottom).Width(width).Render(details + strings.Repeat(" ", gap) + usage)
 }
 
 func (m *Model) usageLabel() string {
@@ -121,7 +121,7 @@ func (m *Model) shortcutsView() string {
 	}
 
 	if m.composer.Suggesting() {
-		return hints.Render(m.contentWidth(),
+		return hints.Render(m.theme, m.contentWidth(),
 			hints.Hint{Key: "↑/↓", Label: "Select"},
 			hints.Hint{Key: "Tab", Label: "Complete"},
 			hints.Hint{Key: "Enter", Label: "Run"},
@@ -155,16 +155,16 @@ func (m *Model) shortcutsView() string {
 		values = append(values, hints.Hint{Key: "Ctrl+P", Label: "Sessions"})
 	}
 
-	return hints.Render(m.contentWidth(), values...)
+	return hints.Render(m.theme, m.contentWidth(), values...)
 }
 
 func (m *Model) statusView() string {
 	if m.terminalErr != nil {
-		return errorStyle.Width(m.contentWidth()).Render(errorPrefix + m.terminalErr.Error())
+		return m.theme.Error.Width(m.contentWidth()).Render(errorPrefix + m.terminalErr.Error())
 	}
 
 	if m.notice.kind == noticeError {
-		return errorStyle.Width(m.contentWidth()).Render(errorPrefix + m.notice.message)
+		return m.theme.Error.Width(m.contentWidth()).Render(errorPrefix + m.notice.message)
 	}
 
 	if m.prompt.Active() {
@@ -194,7 +194,7 @@ func (m *Model) statusView() string {
 		return ""
 	}
 
-	return noticeStyle.Width(m.contentWidth()).Render(ansi.Truncate(label, m.contentWidth(), "…"))
+	return m.theme.Warning.Width(m.contentWidth()).Render(ansi.Truncate(label, m.contentWidth(), "…"))
 }
 
 func (m *Model) runningView() string {
@@ -215,7 +215,7 @@ func (m *Model) runningView() string {
 		activity = ansi.Truncate(activity, available, "…")
 	}
 
-	line := workingStyle.Render(prefix+activity) + statusDetailStyle.Render(details)
+	line := m.theme.Primary.Render(prefix+activity) + m.theme.Subtle.Render(details)
 
 	return ansi.Truncate(line, m.contentWidth(), "…")
 }

@@ -31,9 +31,9 @@ func (m *Model) render() string {
 }
 
 func (m *Model) headerView() string {
-	header := headingStyle.Render("Sessions")
+	header := m.theme.Primary.Bold(true).Render("Sessions")
 	if len(m.sessions) > 0 {
-		header += detailStyle.Render(fmt.Sprintf("  %d/%d", m.selected+1, len(m.sessions)))
+		header += m.theme.Muted.Render(fmt.Sprintf("  %d/%d", m.selected+1, len(m.sessions)))
 	}
 
 	return header
@@ -41,11 +41,11 @@ func (m *Model) headerView() string {
 
 func (m *Model) listView(rows int) string {
 	if m.loading {
-		return messageStyle.Render("Loading…")
+		return m.theme.Subtle.Render("Loading…")
 	}
 
 	if len(m.sessions) == 0 {
-		return messageStyle.Render("No sessions yet")
+		return m.theme.Subtle.Render("No sessions yet")
 	}
 
 	start := max(0, min(m.selected-rows/2, len(m.sessions)-rows))
@@ -63,9 +63,9 @@ func (m *Model) sessionView(index int) string {
 	session := m.sessions[index]
 	width := max(1, m.contentWidth()-2)
 
-	marker, style := "  ", sessionStyle
+	marker, style := "  ", m.theme.Text
 	if index == m.selected {
-		marker, style = "› ", selectedStyle
+		marker, style = "› ", m.theme.Primary.Bold(true)
 	}
 
 	current := ""
@@ -74,35 +74,35 @@ func (m *Model) sessionView(index int) string {
 	}
 
 	title := ansi.Truncate(sessionTitle(session), max(1, width-ansi.StringWidth(current)), "…")
-	line := style.Render(marker+title) + messageStyle.Render(current)
+	line := style.Render(marker+title) + m.theme.Subtle.Render(current)
 
-	return line + "\n  " + detailStyle.Render(sessionDetails(session, width))
+	return line + "\n  " + m.theme.Muted.Render(sessionDetails(session, width))
 }
 
 func (m *Model) footerView() string {
 	width := m.contentWidth()
 	if m.saving {
-		return messageStyle.Width(width).Align(lipgloss.Center).Render("Saving…")
+		return m.theme.Subtle.Width(width).Align(lipgloss.Center).Render("Saving…")
 	}
 
 	var footer string
 	switch {
 	case m.mode == rename:
-		footer = m.input.View() + "\n" + hints.Render(width,
+		footer = m.input.View() + "\n" + hints.Render(m.theme, width,
 			hints.Hint{Key: "Enter", Label: "Save"},
 			hints.Hint{Key: "Esc", Label: "Cancel"},
 		)
 	case m.mode == confirmDelete:
 		title := sessionTitle(m.sessions[m.selected])
 		prompt := "Delete “" + ansi.Truncate(title, max(1, width-10), "…") + "”?"
-		footer = warningStyle.Width(width).Align(lipgloss.Center).Render(prompt) + "\n" + hints.Render(width,
+		footer = m.theme.Warning.Width(width).Align(lipgloss.Center).Render(prompt) + "\n" + hints.Render(m.theme, width,
 			hints.Hint{Key: "Enter", Label: "Delete"},
 			hints.Hint{Key: "Esc", Label: "Cancel"},
 		)
 	case len(m.sessions) == 0:
-		footer = hints.Render(width, hints.Hint{Key: "n", Label: "New"})
+		footer = hints.Render(m.theme, width, hints.Hint{Key: "n", Label: "New"})
 	default:
-		footer = hints.Render(width,
+		footer = hints.Render(m.theme, width,
 			hints.Hint{Key: "n", Label: "New"},
 			hints.Hint{Key: "r", Label: "Rename"},
 			hints.Hint{Key: "d", Label: "Delete"},
@@ -110,7 +110,7 @@ func (m *Model) footerView() string {
 	}
 
 	if m.err != nil {
-		footer = errorStyle.Width(width).Align(lipgloss.Center).Render(ansi.Truncate(m.err.Error(), width, "…")) + "\n" + footer
+		footer = m.theme.Error.Width(width).Align(lipgloss.Center).Render(ansi.Truncate(m.err.Error(), width, "…")) + "\n" + footer
 	}
 
 	return footer
