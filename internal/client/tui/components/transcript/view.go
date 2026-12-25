@@ -29,8 +29,8 @@ func (m *Model) render() string {
 			add(m.renderer.Stream(run.stream.content, width))
 		}
 
-		if run.status == executionFinished && run.elapsed > 0 {
-			add(m.renderer.Duration(run.elapsed))
+		if run.status == executionFinished {
+			add(run.outcome)
 		}
 	}
 

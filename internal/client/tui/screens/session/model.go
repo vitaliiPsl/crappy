@@ -80,7 +80,7 @@ type Model struct {
 	pending     []execution.Record
 	submission  string
 	loading     map[string]bool
-	notice      notice
+	notice      error
 	terminalErr error
 
 	sessionUsage kit.Usage

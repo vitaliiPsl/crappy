@@ -77,37 +77,31 @@ func TestRunningFeedbackSurvivesReplayAndResetsOnResume(t *testing.T) {
 	})
 }
 
-func TestCompletedDurationStaysWithItsResponse(t *testing.T) {
+func TestExecutionOutcomesStayWithTheirResponses(t *testing.T) {
 	screen := New(t.Context(), Services{}, "session")
 	defer screen.Close()
 
 	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	apply := func(id string, status execution.Status, at time.Time) {
-		t.Helper()
 
-		value := executionEvent(t, execution.EntryType, id, execution.Record{Status: status})
-		value.CreatedAt = at
-		screen.applyEvent(value)
-	}
-
-	apply("first", execution.Running, start.Add(-time.Hour))
-	apply("first", execution.Interrupted, start.Add(-time.Minute))
-	apply("first", execution.Running, start)
+	applyStatus(t, screen, "first", execution.Running, start.Add(-time.Hour))
+	applyStatus(t, screen, "first", execution.Interrupted, start.Add(-time.Minute))
+	applyStatus(t, screen, "first", execution.Running, start)
 	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "first", kit.NewModelMessage(kit.NewTextContent("Done"))))
-	apply("first", execution.Completed, start.Add(92*time.Second))
-	apply("second", execution.Running, start.Add(5*time.Minute))
+	applyStatus(t, screen, "first", execution.Completed, start.Add(92*time.Second))
+	applyStatus(t, screen, "second", execution.Running, start.Add(5*time.Minute))
 	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "second", kit.NewUserMessage(kit.NewTextContent("Next"))))
-	apply("second", execution.Failed, start.Add(6*time.Minute))
+	applyStatus(t, screen, "second", execution.Failed, start.Add(6*time.Minute))
 
 	view := ansi.Strip(screen.View().Content)
 	answer := strings.Index(view, "Done")
-	duration := strings.Index(view, "Worked for 1m 32s")
+	duration := strings.Index(view, "Completed · 1m 32s")
 	next := strings.Index(view, "Next")
 
-	if answer < 0 || duration <= answer || next <= duration || strings.Count(view, "Worked for") != 1 {
-		t.Fatalf("unexpected execution durations: %q", view)
+	failure := strings.Index(view, "Failed · 1m 0s")
+	if answer < 0 || duration <= answer || next <= duration || failure <= next || strings.Contains(view, "Interrupted") {
+		t.Fatalf("unexpected execution outcomes: %q", view)
 	}
 }
 
@@ -232,8 +226,45 @@ func TestJournalReplayShowsTruncatedResponse(t *testing.T) {
 
 	screen.applyEvent(executionEvent(t, execution.EntryType, "report", execution.Record{Status: execution.Failed, Error: "response truncated"}))
 
-	view := screen.View().Content
-	if !strings.Contains(view, "first half") || !strings.Contains(view, "truncated") {
-		t.Fatalf("missing partial response or reason: %q", view)
+	screen.applyEvent(executionEvent(t, execution.EntryType, "next", execution.Record{Status: execution.Running}))
+	screen.applyEvent(executionEvent(t, agent.MessageEntryType, "next", kit.NewUserMessage(kit.NewTextContent("Next task"))))
+	screen.applyEvent(executionEvent(t, execution.EntryType, "next", execution.Record{Status: execution.Failed, Error: "connection lost"}))
+
+	view := ansi.Strip(screen.View().Content)
+	partial := strings.Index(view, "first half")
+	reason := strings.Index(view, "Incomplete · response truncated")
+	next := strings.Index(view, "Next task")
+
+	failure := strings.Index(view, "Failed · connection lost")
+	if partial < 0 || reason <= partial || next <= reason || failure <= next || strings.Count(view, "connection lost") != 1 {
+		t.Fatalf("unexpected replayed outcomes: %q", view)
 	}
+}
+
+func TestCancellationOnlyShowsForStartedWork(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	screen.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	applyStatus(t, screen, "active", execution.Running, start)
+	applyStatus(t, screen, "queued", execution.Queued, start)
+	applyStatus(t, screen, "queued", execution.Cancelled, start.Add(time.Second))
+	applyStatus(t, screen, "active", execution.Cancelled, start.Add(5*time.Second))
+	applyStatus(t, screen, "next", execution.Running, start.Add(6*time.Second))
+
+	view := ansi.Strip(screen.View().Content)
+	if strings.Count(view, "Cancelled") != 1 || !strings.Contains(view, "Cancelled · 5s") {
+		t.Fatalf("unexpected cancellation: %q", view)
+	}
+}
+
+func applyStatus(t *testing.T, screen *Model, id string, status execution.Status, at time.Time) {
+	t.Helper()
+
+	value := executionEvent(t, execution.EntryType, id, execution.Record{Status: status})
+	value.CreatedAt = at
+	screen.applyEvent(value)
 }

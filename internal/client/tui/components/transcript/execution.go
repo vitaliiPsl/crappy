@@ -1,10 +1,6 @@
 package transcript
 
-import (
-	"time"
-
-	"github.com/vitaliiPsl/crappy-adk/kit"
-)
+import "github.com/vitaliiPsl/crappy-adk/kit"
 
 type executionStatus int
 
@@ -20,10 +16,11 @@ type callSite struct {
 	index int
 }
 
-type execution struct {
+type run struct {
 	id      string
 	status  executionStatus
-	elapsed time.Duration
+	reason  kit.FinishReason
+	outcome string
 
 	history   []*entry
 	stream    stream
@@ -31,11 +28,11 @@ type execution struct {
 	lastReply []kit.Content
 }
 
-func newExecution(id string) *execution {
-	return &execution{id: id, stream: newStream(), calls: make(map[string]callSite)}
+func newRun(id string) *run {
+	return &run{id: id, stream: newStream(), calls: make(map[string]callSite)}
 }
 
-func (e *execution) append(message kit.Message) {
+func (e *run) append(message kit.Message) {
 	item := &entry{message: message}
 	item.message.Content = make([]kit.Content, 0, len(message.Content))
 
@@ -66,7 +63,7 @@ func (e *execution) append(message kit.Message) {
 	}
 }
 
-func (e *execution) pairResult(result kit.ToolResult) bool {
+func (e *run) pairResult(result kit.ToolResult) bool {
 	original, found := e.calls[result.Call.ID]
 	if !found {
 		return false
@@ -77,10 +74,4 @@ func (e *execution) pairResult(result kit.ToolResult) bool {
 	original.entry.cachedWidth = 0
 
 	return true
-}
-
-func (e *execution) finish(elapsed time.Duration) {
-	e.stream.reset()
-	e.status = executionFinished
-	e.elapsed = elapsed
 }

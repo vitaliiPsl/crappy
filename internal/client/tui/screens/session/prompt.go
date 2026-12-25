@@ -24,7 +24,7 @@ func (m *Model) applyPromptEvent(value event.Event) tea.Cmd {
 	case interaction.RequestedEntryType:
 		var request interaction.Request
 		if err := json.Unmarshal(value.Payload, &request); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -36,7 +36,7 @@ func (m *Model) applyPromptEvent(value event.Event) tea.Cmd {
 	case interaction.AnsweredEntryType:
 		var response interaction.Response
 		if err := json.Unmarshal(value.Payload, &response); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -45,7 +45,7 @@ func (m *Model) applyPromptEvent(value event.Event) tea.Cmd {
 	case interaction.CancelledEntryType:
 		var requestID string
 		if err := json.Unmarshal(value.Payload, &requestID); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -90,7 +90,7 @@ func (m *Model) handlePromptResponse(message promptResponseMsg) tea.Cmd {
 		return m.removePrompt(message.requestID)
 	}
 
-	m.notice = errorNotice(message.err)
+	m.notice = message.err
 
 	return nil
 }

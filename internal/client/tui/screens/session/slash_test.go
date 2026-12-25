@@ -93,7 +93,7 @@ func TestInvalidCommandsStayOutOfConversation(t *testing.T) {
 			t.Fatalf("invalid command %q submitted application work", text)
 		}
 
-		if screen.notice.kind != noticeError || screen.sessionID != "" {
+		if screen.notice == nil || screen.sessionID != "" {
 			t.Fatalf("invalid command %q did not produce a local error", text)
 		}
 
@@ -235,7 +235,7 @@ func TestContextCommandRequiresExistingSession(t *testing.T) {
 
 	screen.Update(result)
 
-	if screen.loading["context"] || screen.notice.kind != noticeError || screen.sessionID != "" {
+	if screen.loading["context"] || screen.notice == nil || screen.sessionID != "" {
 		t.Fatal("context failure did not remain local to the current screen")
 	}
 

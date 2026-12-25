@@ -12,6 +12,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript/render"
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
@@ -103,7 +104,7 @@ func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
 	model.SetSize(80, 20)
 	model.Start("work")
 	model.Append("work", kit.NewUserMessage(kit.NewTextContent("original task")))
-	model.Finish("work", 0)
+	model.Finish(execution.Record{ID: "work", Status: execution.Interrupted}, 0)
 	_ = model.View()
 
 	model.Start("work")
@@ -115,7 +116,7 @@ func TestResumedExecutionContinuesItsExistingBlock(t *testing.T) {
 	}
 
 	model.Append("work", kit.NewModelMessage(kit.NewTextContent("resumed response")))
-	model.Finish("work", 0)
+	model.Finish(execution.Record{ID: "work", Status: execution.Completed}, 0)
 
 	if view := model.View(); !strings.Contains(view, "resumed response") {
 		t.Fatalf("completing resumed work hid its durable response: %q", view)
@@ -141,7 +142,7 @@ func TestFinishDiscardsStreamedOutput(t *testing.T) {
 		t.Fatalf("view = %q, want streamed output while running", model.View())
 	}
 
-	model.Finish("execution-1", 0)
+	model.Finish(execution.Record{ID: "execution-1", Status: execution.Completed}, 0)
 
 	if strings.Contains(model.View(), "PARTIAL") {
 		t.Fatalf("view = %q, want streamed output discarded", model.View())
@@ -158,7 +159,7 @@ func TestExecutionsAreSeparate(t *testing.T) {
 
 	model.Start("execution-1")
 	model.Append("execution-1", kit.NewUserMessage(kit.NewTextContent("first")))
-	model.Finish("execution-1", 0)
+	model.Finish(execution.Record{ID: "execution-1", Status: execution.Completed}, 0)
 
 	model.Start("execution-2")
 	model.Append("execution-2", kit.NewUserMessage(kit.NewTextContent("second")))
@@ -206,7 +207,7 @@ func TestFinishClearsPendingCompaction(t *testing.T) {
 	model := New(render.NewPlain(theme.Default()))
 	model.SetSize(80, 20)
 	model.StartCompaction("execution-1")
-	model.Finish("execution-1", 0)
+	model.Finish(execution.Record{ID: "execution-1", Status: execution.Completed}, 0)
 
 	if activity := model.Activity(); activity != "" {
 		t.Fatalf("activity after finish = %q", activity)
@@ -226,7 +227,7 @@ func TestCommandOutputPreservesExecutionUpdates(t *testing.T) {
 	}
 
 	model.Append("execution-1", kit.NewModelMessage(kit.NewTextContent("complete")))
-	model.Finish("execution-1", 0)
+	model.Finish(execution.Record{ID: "execution-1", Status: execution.Completed}, 0)
 	model.AppendCommand("context", report.Text("Current context"))
 	model.Append("execution-2", kit.NewUserMessage(kit.NewTextContent("follow up")))
 
@@ -355,7 +356,7 @@ func TestAssistantMarkdown(t *testing.T) {
 		"[Details](https://example.org/report)",
 	}, "\n\n")
 	model.Append("run", kit.NewModelMessage(kit.NewTextContent(reply)))
-	model.Finish("run", 0)
+	model.Finish(execution.Record{ID: "run", Status: execution.Completed}, 0)
 
 	view := ansi.Strip(model.View())
 	for _, want := range []string{

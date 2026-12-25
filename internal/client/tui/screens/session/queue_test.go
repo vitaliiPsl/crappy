@@ -127,7 +127,7 @@ func TestAdmissionPreservesNewerDraftAndAllowsRetryAfterFailure(t *testing.T) {
 	failure := errors.New("request rejected")
 	screen.handleExecuteResult(executeResultMsg{target: screen, input: text, err: failure})
 
-	if screen.composer.Value() != text || screen.notice.message != failure.Error() {
+	if screen.composer.Value() != text || screen.notice != failure {
 		t.Fatal("rejected admission lost the draft or its error")
 	}
 

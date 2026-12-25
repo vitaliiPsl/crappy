@@ -22,7 +22,7 @@ func (m *Model) handleModel(message modelMsg) {
 	}
 
 	if message.err != nil {
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return
 	}
@@ -36,7 +36,7 @@ func (m *Model) handleWorkdir(message workdirMsg) {
 	}
 
 	if message.err != nil {
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return
 	}
@@ -56,12 +56,12 @@ func (m *Model) handleOutput(message outputMsg) {
 	}
 
 	if message.err != nil {
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return
 	}
 
-	m.notice = notice{}
+	m.notice = nil
 	m.transcript.AppendCommand(message.command, message.output)
 }
 
@@ -69,7 +69,7 @@ func (m *Model) submit(text string) tea.Cmd {
 	command, handled, err := m.commands.Execute(text)
 	if handled {
 		if err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 		} else {
 			m.composer.Reset()
 		}
@@ -81,7 +81,7 @@ func (m *Model) submit(text string) tea.Cmd {
 		return nil
 	}
 
-	m.notice = notice{}
+	m.notice = nil
 	m.submission = text
 	input := kit.NewUserMessage(kit.NewTextContent(text))
 
@@ -98,7 +98,7 @@ func (m *Model) submitSteering() tea.Cmd {
 		return nil
 	}
 
-	m.notice = notice{}
+	m.notice = nil
 	m.submission = text
 
 	return m.steer(kit.NewUserMessage(kit.NewTextContent(text)))
@@ -111,7 +111,7 @@ func (m *Model) handleCreated(message createdMsg) tea.Cmd {
 
 	if message.err != nil {
 		m.submission = ""
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return nil
 	}
@@ -127,7 +127,7 @@ func (m *Model) handleSubscribed(message subscribedMsg) tea.Cmd {
 	}
 
 	if message.err != nil {
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return nil
 	}
@@ -149,7 +149,7 @@ func (m *Model) handleEvent(message eventMsg) tea.Cmd {
 		}
 
 		if message.err != nil {
-			m.notice = errorNotice(message.err)
+			m.notice = message.err
 		}
 
 		return nil
@@ -173,7 +173,7 @@ func (m *Model) handleExecuteResult(message executeResultMsg) tea.Cmd {
 	}
 
 	if message.err != nil {
-		m.notice = errorNotice(message.err)
+		m.notice = message.err
 
 		return nil
 	}
@@ -202,7 +202,7 @@ func (m *Model) handleCancelResult(message cancelResultMsg) {
 		return
 	}
 
-	m.notice = errorNotice(message.err)
+	m.notice = message.err
 }
 
 func isTranscriptKey(key string) bool {

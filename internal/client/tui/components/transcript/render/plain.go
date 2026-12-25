@@ -14,6 +14,7 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
@@ -164,8 +165,35 @@ func (r *Plain) Compaction(generated compaction.Compaction) report.Output {
 	}
 }
 
-func (r *Plain) Duration(elapsed time.Duration) string {
-	return r.assistant.Render(r.theme.Subtle.Render("Worked for " + report.Duration(elapsed)))
+func (r *Plain) Outcome(record execution.Record, reason kit.FinishReason, elapsed time.Duration) string {
+	var (
+		label string
+		style lipgloss.Style
+	)
+
+	switch record.Status {
+	case execution.Completed:
+		label, style = "Completed", r.theme.Subtle
+	case execution.Cancelled:
+		label, style = "Cancelled", r.theme.Warning
+	case execution.Failed:
+		label, style = "Failed", r.theme.Error
+		if reason != "" && reason != kit.FinishReasonStop {
+			label, style = "Incomplete", r.theme.Warning
+		}
+	default:
+		return ""
+	}
+
+	if elapsed > 0 {
+		label += " · " + report.Duration(elapsed)
+	}
+
+	if detail := strings.Join(strings.Fields(cleanText(record.Error)), " "); detail != "" {
+		label += " · " + detail
+	}
+
+	return r.assistant.Render(style.Render(label))
 }
 
 func (r *Plain) Empty(width, height int) string {

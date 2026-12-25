@@ -79,7 +79,7 @@ func TestSteeringFailurePreservesDraftAndAllowsRetry(t *testing.T) {
 	failure := errors.New("steering rejected")
 	screen.Update(executeResultMsg{target: screen, input: "draft", err: failure})
 
-	if screen.composer.Value() != "draft" || screen.submission != "" || screen.notice.message != failure.Error() {
+	if screen.composer.Value() != "draft" || screen.submission != "" || screen.notice != failure {
 		t.Fatal("steering failure lost the draft, blocked submission, or hid the error")
 	}
 

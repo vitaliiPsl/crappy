@@ -18,7 +18,6 @@ const (
 	errorPrefix        = "Error: "
 	workingLabel       = "Working"
 	interruptedLabel   = "Interrupted"
-	cancelledLabel     = "Cancelled"
 	sectionSeparator   = "\n"
 	minimumContentSize = 1
 )
@@ -163,8 +162,8 @@ func (m *Model) statusView() string {
 		return m.theme.Error.Width(m.contentWidth()).Render(errorPrefix + m.terminalErr.Error())
 	}
 
-	if m.notice.kind == noticeError {
-		return m.theme.Error.Width(m.contentWidth()).Render(errorPrefix + m.notice.message)
+	if m.notice != nil {
+		return m.theme.Error.Width(m.contentWidth()).Render(errorPrefix + m.notice.Error())
 	}
 
 	if m.prompt.Active() {
@@ -188,8 +187,6 @@ func (m *Model) statusView() string {
 		} else {
 			label = fmt.Sprintf("%d queued · /resume to start", queued)
 		}
-	} else if m.notice.kind == noticeCancelled {
-		label = cancelledLabel
 	} else {
 		return ""
 	}

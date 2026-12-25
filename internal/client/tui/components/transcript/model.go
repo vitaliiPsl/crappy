@@ -9,12 +9,13 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
 	"github.com/vitaliipsl/crappy/harness/compaction"
+	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/report"
 	"github.com/vitaliipsl/crappy/internal/client/tui/components/transcript/render"
 )
 
 type block struct {
-	execution *execution
+	execution *run
 	command   *entry
 }
 
@@ -29,7 +30,7 @@ type Model struct {
 	viewport      viewport.Model
 	renderer      render.Renderer
 	blocks        []block
-	lastExecution *execution
+	lastExecution *run
 
 	follow bool
 	dirty  bool
@@ -151,18 +152,25 @@ func (m *Model) AppendCompaction(executionID string, generated compaction.Compac
 	run.history = append(run.history, &entry{output: m.renderer.Compaction(generated)})
 }
 
-func (m *Model) Finish(executionID string, elapsed time.Duration) {
-	m.editExecution(executionID).finish(elapsed)
+func (m *Model) SetFinishReason(executionID string, reason kit.FinishReason) {
+	m.editExecution(executionID).reason = reason
 }
 
-func (m *Model) editExecution(id string) *execution {
+func (m *Model) Finish(record execution.Record, elapsed time.Duration) {
+	run := m.editExecution(record.ID)
+	run.stream.reset()
+	run.status = executionFinished
+	run.outcome = m.renderer.Outcome(record, run.reason, elapsed)
+}
+
+func (m *Model) editExecution(id string) *run {
 	m.dirty = true
 
 	if m.lastExecution != nil && m.lastExecution.id == id {
 		return m.lastExecution
 	}
 
-	created := newExecution(id)
+	created := newRun(id)
 	m.blocks = append(m.blocks, block{execution: created})
 	m.lastExecution = created
 

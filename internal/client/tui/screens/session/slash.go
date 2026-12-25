@@ -26,7 +26,7 @@ func (m *Model) newCommands() *commands.Registry {
 }
 
 func (m *Model) help() tea.Cmd {
-	m.notice = notice{}
+	m.notice = nil
 	m.transcript.AppendCommand("help", report.Text(ansi.Strip(m.commands.Help())))
 
 	return nil

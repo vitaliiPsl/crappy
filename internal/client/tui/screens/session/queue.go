@@ -30,7 +30,7 @@ func (m *Model) applyExecution(record execution.Record) execution.Status {
 	m.queue.SetEntries(m.queueEntries())
 
 	if record.Status == execution.Running && m.terminalErr == nil {
-		m.notice = notice{}
+		m.notice = nil
 	}
 
 	if record.Status.Terminal() || record.Status == execution.Interrupted {
@@ -38,10 +38,6 @@ func (m *Model) applyExecution(record execution.Record) execution.Status {
 
 		if !m.prompt.Active() {
 			m.composer.Focus()
-		}
-
-		if previous != execution.Queued {
-			m.notice = executionNotice(record)
 		}
 	}
 

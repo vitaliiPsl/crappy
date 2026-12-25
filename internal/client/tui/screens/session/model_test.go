@@ -168,7 +168,7 @@ func TestInterruptedExecutionIsSurfaced(t *testing.T) {
 
 			label := interruptedLabel
 			if status == execution.Cancelled {
-				label = cancelledLabel
+				label = "Cancelled"
 			}
 
 			if !strings.Contains(model.View().Content, label) {

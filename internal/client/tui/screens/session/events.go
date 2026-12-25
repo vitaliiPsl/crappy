@@ -19,7 +19,7 @@ import (
 func (m *Model) applyEvent(value event.Event) tea.Cmd {
 	usage, err := service.UsageFromEvent(value)
 	if err != nil {
-		m.notice = errorNotice(err)
+		m.notice = err
 
 		return nil
 	}
@@ -32,16 +32,25 @@ func (m *Model) applyEvent(value event.Event) tea.Cmd {
 	case agent.MessageEntryType:
 		var message kit.Message
 		if err := json.Unmarshal(value.Payload, &message); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
 
 		m.transcript.Append(value.ExecutionID, message)
+	case agent.FinishEntryType:
+		var reason kit.FinishReason
+		if err := json.Unmarshal(value.Payload, &reason); err != nil {
+			m.notice = err
+
+			return nil
+		}
+
+		m.transcript.SetFinishReason(value.ExecutionID, reason)
 	case agent.EventType:
 		var agentEvent kit.AgentEvent
 		if err := json.Unmarshal(value.Payload, &agentEvent); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -52,7 +61,7 @@ func (m *Model) applyEvent(value event.Event) tea.Cmd {
 	case compaction.EntryType:
 		var generated compaction.Compaction
 		if err := json.Unmarshal(value.Payload, &generated); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -61,7 +70,7 @@ func (m *Model) applyEvent(value event.Event) tea.Cmd {
 	case execution.EntryType:
 		var record execution.Record
 		if err := json.Unmarshal(value.Payload, &record); err != nil {
-			m.notice = errorNotice(err)
+			m.notice = err
 
 			return nil
 		}
@@ -76,15 +85,16 @@ func (m *Model) applyEvent(value event.Event) tea.Cmd {
 			return m.updateSpinner(m.spinner.Tick())
 		}
 
-		if previous == execution.Running && (record.Status.Terminal() || record.Status == execution.Interrupted) {
-			var elapsed time.Duration
-
-			if record.Status == execution.Completed && !m.startedAt.IsZero() && value.CreatedAt.After(m.startedAt) {
-				elapsed = value.CreatedAt.Sub(m.startedAt)
-			}
-
-			m.transcript.Finish(record.ID, elapsed)
+		if previous == execution.Queued || (!record.Status.Terminal() && record.Status != execution.Interrupted) {
+			return nil
 		}
+
+		var elapsed time.Duration
+		if previous == execution.Running && !m.startedAt.IsZero() && value.CreatedAt.After(m.startedAt) {
+			elapsed = value.CreatedAt.Sub(m.startedAt)
+		}
+
+		m.transcript.Finish(record, elapsed)
 	}
 
 	return nil
