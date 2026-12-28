@@ -23,7 +23,7 @@ type savedMsg struct {
 
 func (m *Model) load() tea.Cmd {
 	return func() tea.Msg {
-		sessions, err := m.store.List(m.ctx)
+		sessions, err := m.services.Sessions.List(m.ctx)
 
 		return loadedMsg{target: m, sessions: sessions, err: err}
 	}
@@ -31,7 +31,7 @@ func (m *Model) load() tea.Cmd {
 
 func (m *Model) renameSession(sessionID, title string) tea.Cmd {
 	return func() tea.Msg {
-		err := m.store.Update(m.ctx, sessionID, service.UpdateSessionRequest{
+		err := m.services.Sessions.Update(m.ctx, sessionID, service.UpdateSessionRequest{
 			Metadata: map[string]string{client.SessionTitleKey: title},
 		})
 
@@ -41,7 +41,7 @@ func (m *Model) renameSession(sessionID, title string) tea.Cmd {
 
 func (m *Model) deleteSession(sessionID string) tea.Cmd {
 	return func() tea.Msg {
-		err := m.store.Delete(m.ctx, sessionID)
+		err := m.services.Sessions.Delete(m.ctx, sessionID)
 
 		return savedMsg{target: m, err: err}
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,13 +30,12 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	store, err := jsonl.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	want := interaction.Answer{Text: "Friday, under $15,000"}
 	executor := execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
+		if err := params.Interactions.Notify(ctx, params.ExecutionID, "Draft ready"); err != nil {
+			return err
+		}
+
 		answer, err := params.Interactions.Ask(ctx, params.ExecutionID, interaction.Question{Text: "Which deadline?"})
 		if err == nil && answer != want {
 			t.Errorf("answer = %+v, want %+v", answer, want)
@@ -43,36 +43,20 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 
 		return err
 	})
-	h := harness.New(store, harness.WithExecutor(agent.ExecutorName, executor))
-	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	app := service.Services{
-		Clients:      clients.NewRegistry(),
-		Sessions:     service.NewSessions(h, store.SessionStore()),
-		Executions:   service.NewExecutions(h),
-		Interactions: service.NewInteractions(h),
-	}
+	socket := startInteractionServer(t, executor)
 
-	handler := NewHandler(app, func() {})
-	defer handler.Close()
-
-	socket := filepath.Join("/tmp", "crappy-"+uuid.NewString())
-
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	server := &http.Server{Handler: handler}
-	defer func() { _ = server.Close() }()
-
-	go func() { _ = server.Serve(listener) }()
-
-	client, err := Connect(ctx, socket)
+	client, err := Connect(ctx, socket, WithScope(SubscribedSessions))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
+
+	remote, err := Connect(ctx, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
 
 	opened, err := client.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
 	if err != nil {
@@ -90,24 +74,49 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var request interaction.Request
-	for request.ID == "" {
-		select {
-		case value := <-events.Events():
-			if value.Type == interaction.RequestedEntryType {
-				if err := json.Unmarshal(value.Payload, &request); err != nil {
-					t.Fatal(err)
-				}
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+	receive := func(recipient *Client, expected string) json.RawMessage {
+		t.Helper()
+
+		value, ok := <-recipient.Events()
+		if !ok {
+			t.Fatalf("disconnected while waiting for %s: %v", expected, recipient.Err())
 		}
+
+		if value.SessionID != opened.ID || value.ExecutionID != id || value.Type != expected || value.EntryID == 0 {
+			t.Fatalf("expected %s, received %+v", expected, value)
+		}
+
+		return value.Payload
+	}
+
+	receive(client, interaction.NotifiedEntryType)
+	question := receive(client, interaction.RequestedEntryType)
+
+	var transcriptQuestion json.RawMessage
+	for value := range events.Events() {
+		if value.Type == interaction.RequestedEntryType {
+			transcriptQuestion = value.Payload
+
+			break
+		}
+	}
+
+	if !bytes.Equal(transcriptQuestion, question) {
+		t.Fatalf("transcript question = %s, broadcast = %s", transcriptQuestion, question)
 	}
 
 	events.Close()
 
-	if pending, err := client.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 1 || pending[0].ID != request.ID {
-		t.Fatalf("pending after disconnect = %+v, %v", pending, err)
+	receive(remote, interaction.NotifiedEntryType)
+
+	var request interaction.Request
+	if err := json.Unmarshal(receive(remote, interaction.RequestedEntryType), &request); err != nil {
+		t.Fatal(err)
+	}
+
+	if state, err := client.Interactions.Get(ctx, opened.ID); err != nil || len(state.Pending) != 1 ||
+		state.Pending[0].ID != request.ID || state.Latest == nil || state.Latest.Message != "Draft ready" {
+		t.Fatalf("interactions after disconnect = %+v, %v", state, err)
 	}
 
 	other, err := client.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
@@ -119,9 +128,11 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 		t.Fatalf("response in another session = %v", err)
 	}
 
-	if err := client.Interactions.Respond(ctx, opened.ID, request.ID, want); err != nil {
+	if err := remote.Interactions.Respond(ctx, opened.ID, request.ID, want); err != nil {
 		t.Fatal(err)
 	}
+
+	receive(remote, interaction.AnsweredEntryType)
 
 	if status, err := client.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("execution = %s, %v", status, err)
@@ -131,7 +142,48 @@ func TestInteractionClientRoutesAnswersToWaitingExecution(t *testing.T) {
 		t.Fatalf("duplicate response = %v", err)
 	}
 
-	if pending, err := client.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 0 {
-		t.Fatalf("resolved pending = %+v, %v", pending, err)
+	if state, err := client.Interactions.Get(ctx, opened.ID); err != nil || len(state.Pending) != 0 ||
+		state.Latest == nil || state.Latest.Message != "Draft ready" {
+		t.Fatalf("interactions after answer = %+v, %v", state, err)
 	}
+}
+
+func startInteractionServer(t *testing.T, executor execution.Executor) string {
+	t.Helper()
+
+	store, err := jsonl.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	connections := clients.NewRegistry()
+	h := harness.New(store,
+		harness.WithExecutor(agent.ExecutorName, executor),
+		harness.WithSubscriber(connections.BroadcastInteraction),
+	)
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+
+	app := service.Services{
+		Clients:      connections,
+		Sessions:     service.NewSessions(h, store.SessionStore()),
+		Executions:   service.NewExecutions(h),
+		Interactions: service.NewInteractions(h, store.EntryStore()),
+	}
+
+	handler := NewHandler(app, func() {})
+	t.Cleanup(handler.Close)
+
+	socket := filepath.Join("/tmp", "crappy-"+uuid.NewString())
+
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := &http.Server{Handler: handler}
+	t.Cleanup(func() { _ = server.Close() })
+
+	go func() { _ = server.Serve(listener) }()
+
+	return socket
 }

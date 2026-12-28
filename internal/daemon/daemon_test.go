@@ -73,11 +73,12 @@ func newServerFixture(t *testing.T, root string, executor execution.Executor) *s
 
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, executor))
 	app := service.Services{
-		Clients:    clients.NewRegistry(),
-		Sessions:   service.NewSessions(h, storage.SessionStore()),
-		Executions: service.NewExecutions(h),
-		Usage:      service.NewUsage(storage),
-		Model:      service.NewModel(config.Config{ProviderID: "test", ModelID: "test-model"}),
+		Clients:      clients.NewRegistry(),
+		Sessions:     service.NewSessions(h, storage.SessionStore()),
+		Executions:   service.NewExecutions(h),
+		Usage:        service.NewUsage(storage),
+		Interactions: service.NewInteractions(h, storage.EntryStore()),
+		Model:        service.NewModel(config.Config{ProviderID: "test", ModelID: "test-model"}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -322,6 +323,11 @@ func TestDaemonKeepsExecutionAliveAfterClientDisconnect(t *testing.T) {
 
 	if status, err := client.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
 		t.Fatalf("outcome: %s, %v", status, err)
+	}
+
+	interactions, err := client.Interactions.Get(ctx, session.ID)
+	if err != nil || len(interactions.Pending) != 0 || interactions.Latest != nil {
+		t.Fatalf("ordinary execution produced notifications after reconnect: %+v, %v", interactions, err)
 	}
 
 	sawProgress, sawMessage := false, false

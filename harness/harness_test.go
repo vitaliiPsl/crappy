@@ -16,6 +16,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/harness/session"
 	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
@@ -324,6 +325,86 @@ func TestSessionLoadsPersistedState(t *testing.T) {
 
 	if opened.ID() != record.ID || !reflect.DeepEqual(persisted, record) {
 		t.Fatalf("existing state changed: %+v", persisted)
+	}
+}
+
+func TestInteractionsDistinguishMissingAndInactiveSessions(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	store := newTestStore()
+	h := newTestHarness(t, store)
+
+	if _, err := h.PendingPrompts(ctx, ""); !errors.Is(err, harness.ErrSessionRequired) {
+		t.Fatalf("empty session = %v", err)
+	}
+
+	if _, err := h.PendingPrompts(ctx, "missing"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("missing session = %v", err)
+	}
+
+	if err := store.sessions.Save(ctx, state.Record{ID: "saved"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if pending, err := h.PendingPrompts(ctx, "saved"); err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+
+	if err := h.Respond(ctx, "saved", "stale", interaction.Answer{Text: "yes"}); !errors.Is(err, interaction.ErrNotFound) {
+		t.Fatalf("stale answer = %v", err)
+	}
+}
+
+func TestSubscriberReceivesOnlyLiveSessionEvents(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	store := newTestStore()
+	if err := store.sessions.Save(ctx, state.Record{ID: "existing"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.entries.Append(ctx, "existing", entry.Entry{Type: "old"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var received []event.Event
+
+	h := newTestHarness(t, store, harness.WithSubscriber(func(value event.Event) {
+		received = append(received, value)
+	}))
+
+	reopened, err := h.Session(ctx, "existing")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stream, err := reopened.Subscribe(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	if replay := <-stream.Events(); replay.Type != "old" || len(received) != 0 {
+		t.Fatalf("replay = %+v, live events = %+v", replay, received)
+	}
+
+	created, err := h.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, opened := range []*session.Session{reopened, created} {
+		if err := opened.Commit(ctx, "run", "live", "new"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(received) != 2 || received[0].SessionID != reopened.ID() || received[0].EntryID != 2 ||
+		received[1].SessionID != created.ID() || received[1].EntryID != 1 {
+		t.Fatalf("live events = %+v", received)
 	}
 }
 

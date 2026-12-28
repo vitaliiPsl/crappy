@@ -74,6 +74,14 @@ func (b *Exchange) Ask(ctx context.Context, executionID string, question Questio
 	}
 }
 
+func (b *Exchange) Notify(ctx context.Context, executionID, message string) error {
+	if err := b.checkOpen(ctx); err != nil {
+		return err
+	}
+
+	return b.events.Commit(ctx, executionID, NotifiedEntryType, Notification{Message: message})
+}
+
 func (b *Exchange) Pending(ctx context.Context) ([]Request, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

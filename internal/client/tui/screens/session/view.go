@@ -70,7 +70,13 @@ func (m *Model) inputView() string {
 
 func (m *Model) headerView() string {
 	width := m.contentWidth()
-	usage := ansi.Truncate(m.usageLabel(), width, "…")
+
+	usage := m.usageLabel()
+	if m.hasSessionUpdates {
+		usage = "New activity · Ctrl+P   " + usage
+	}
+
+	usage = ansi.Truncate(usage, width, "…")
 	available := max(0, width-ansi.StringWidth(usage)-2)
 	modelID := cmp.Or(m.model.ModelID, "No model selected")
 

@@ -65,8 +65,8 @@ func (h *Handler) registerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /sessions/{session}/executions/{execution}/wait", h.waitExecution)
 	mux.HandleFunc("POST /sessions/{session}/executions/{execution}/cancel", h.cancelExecution)
 
-	mux.HandleFunc("GET /sessions/{session}/prompts", h.pendingPrompts)
-	mux.HandleFunc("POST /sessions/{session}/prompts/{prompt}/respond", h.respond)
+	mux.HandleFunc("GET /sessions/{session}/interactions", h.getInteractions)
+	mux.HandleFunc("POST /sessions/{session}/interactions/{request}/respond", h.respond)
 
 	mux.HandleFunc("POST /sessions/{session}/schedules", h.createSchedule)
 	mux.HandleFunc("GET /sessions/{session}/schedules/{schedule}", h.getSchedule)

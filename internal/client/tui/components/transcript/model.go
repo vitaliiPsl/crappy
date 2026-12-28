@@ -128,6 +128,11 @@ func (m *Model) Append(executionID string, message kit.Message) {
 	m.editExecution(executionID).append(message)
 }
 
+func (m *Model) AppendUpdate(executionID, message string) {
+	run := m.editExecution(executionID)
+	run.history = append(run.history, &entry{output: m.renderer.Update(message)})
+}
+
 // AppendCommand appends styled TUI output; callers must sanitize external text.
 func (m *Model) AppendCommand(name string, output report.Output) {
 	command := &entry{output: m.renderer.Command(name, output)}

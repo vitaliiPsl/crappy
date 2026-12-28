@@ -108,19 +108,22 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		),
 	)
 
+	connections := clients.NewRegistry()
+
 	h := harness.New(storage,
 		harness.WithExecutor(agent.ExecutorName, agent.NewExecutor(agents)),
 		harness.WithExecutor(compactionexec.ExecutorName, compactionexec.New(compactor)),
+		harness.WithSubscriber(connections.BroadcastInteraction),
 	)
 
 	sessions := service.NewSessions(h, storage.SessionStore())
 	runtime := &Runtime{
 		harness: h,
 		services: service.Services{
-			Clients:      clients.NewRegistry(),
+			Clients:      connections,
 			Sessions:     sessions,
 			Executions:   service.NewExecutions(h),
-			Interactions: service.NewInteractions(h),
+			Interactions: service.NewInteractions(h, storage.EntryStore()),
 			Context:      service.NewContextInspector(h, storage.EntryStore(), agents, estimator),
 			Usage:        service.NewUsage(storage),
 			Model:        service.NewModel(configuration),

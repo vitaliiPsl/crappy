@@ -41,6 +41,7 @@ func Run(ctx context.Context, client *api.Client, directory string, config Confi
 	palette := theme.New(config.Theme, config.Colors)
 	root := newModel(
 		palette,
+		client.Events(),
 		routes.Session(sessionID),
 		map[navigation.RouteName]navigation.Factory{
 			routes.SessionName: func(route navigation.Route) tea.Model {
@@ -55,7 +56,10 @@ func Run(ctx context.Context, client *api.Client, directory string, config Confi
 			routes.SessionsName: func(route navigation.Route) tea.Model {
 				return sessionsscreen.New(
 					ctx,
-					client.Sessions,
+					sessionsscreen.Services{
+						Sessions:        client.Sessions,
+						GetInteractions: client.Interactions.Get,
+					},
 					route.Param(routes.ParamSessionID),
 					palette,
 				)

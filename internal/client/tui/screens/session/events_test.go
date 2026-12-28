@@ -19,10 +19,38 @@ import (
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
 )
+
+func TestExplicitUpdateAppearsOnce(t *testing.T) {
+	for _, format := range []string{"plain", "markdown"} {
+		screen := New(t.Context(), Services{}, "session", WithRendering(format))
+		screen.Update(tea.WindowSizeMsg{Width: 80, Height: 18})
+		screen.applyEvent(executionEvent(t, interaction.NotifiedEntryType, "run", interaction.Notification{Message: "Deployment live"}))
+
+		if view := ansi.Strip(screen.View().Content); strings.Count(view, "Deployment live") != 1 {
+			t.Fatalf("missing update in %s: %q", format, view)
+		}
+
+		screen.Close()
+	}
+}
+
+func TestMalformedInteractionLeavesPromptOpen(t *testing.T) {
+	screen := New(t.Context(), Services{}, "session")
+	defer screen.Close()
+
+	request := interaction.Request{ID: "question", Question: interaction.Question{Text: "Continue?"}}
+	screen.applyEvent(executionEvent(t, interaction.RequestedEntryType, "run", request))
+	screen.applyEvent(executionEvent(t, interaction.AnsweredEntryType, "run", "invalid response"))
+
+	if screen.notice == nil || screen.prompt.Current().ID != request.ID {
+		t.Fatalf("notice = %v, prompt = %+v", screen.notice, screen.prompt.Current())
+	}
+}
 
 func TestRunningFeedbackSurvivesReplayAndResetsOnResume(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

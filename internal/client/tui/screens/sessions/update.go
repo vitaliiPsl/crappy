@@ -29,7 +29,7 @@ func (m *Model) applyLoaded(message loadedMsg) {
 	if index := sessionIndex(m.sessions, selection); index >= 0 {
 		m.selected = index
 	} else {
-		m.move(0)
+		m.selected = min(m.selected, max(0, len(m.sessions)-1))
 	}
 }
 
@@ -70,9 +70,11 @@ func (m *Model) editTitle(message tea.Msg) tea.Cmd {
 	return command
 }
 
-func (m *Model) move(delta int) {
+func (m *Model) move(delta int) tea.Cmd {
 	m.err = nil
 	m.selected = max(0, min(m.selected+delta, len(m.sessions)-1))
+
+	return m.loadVisiblePreviews()
 }
 
 func sessionIndex(sessions []state.Record, id string) int {

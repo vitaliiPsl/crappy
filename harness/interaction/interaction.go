@@ -9,10 +9,12 @@ const (
 	RequestedEntryType = "interaction.requested"
 	AnsweredEntryType  = "interaction.answered"
 	CancelledEntryType = "interaction.cancelled"
+	NotifiedEntryType  = "interaction.notified"
 )
 
 type Prompter interface {
 	Ask(ctx context.Context, executionID string, question Question) (Answer, error)
+	Notify(ctx context.Context, executionID, message string) error
 }
 
 type Choice struct {
@@ -41,6 +43,10 @@ type Request struct {
 type Response struct {
 	RequestID string `json:"request_id"`
 	Answer    Answer `json:"answer"`
+}
+
+type Notification struct {
+	Message string `json:"message"`
 }
 
 func (q Question) clone() Question {

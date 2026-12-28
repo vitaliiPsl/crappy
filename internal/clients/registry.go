@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 )
 
 type Registry struct {
@@ -45,6 +46,17 @@ func (r *Registry) Attach(clientID, sessionID string) (func(), error) {
 	}
 
 	return connection.Attach(sessionID)
+}
+
+func (r *Registry) BroadcastInteraction(message event.Event) {
+	if message.EntryID == 0 {
+		return
+	}
+
+	switch message.Type {
+	case interaction.RequestedEntryType, interaction.AnsweredEntryType, interaction.CancelledEntryType, interaction.NotifiedEntryType:
+		r.Broadcast(message)
+	}
 }
 
 func (r *Registry) Broadcast(message event.Event) {

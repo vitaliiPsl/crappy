@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/client"
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
@@ -32,15 +33,22 @@ type Sessions interface {
 	Delete(context.Context, string) error
 }
 
+type Services struct {
+	Sessions        Sessions
+	GetInteractions func(context.Context, string) (service.InteractionState, error)
+}
+
 type Model struct {
-	theme  *theme.Theme
-	ctx    context.Context
-	cancel context.CancelFunc
-	store  Sessions
+	theme    *theme.Theme
+	ctx      context.Context
+	cancel   context.CancelFunc
+	services Services
 
 	currentID string
 	sessions  []state.Record
 	selected  int
+	previews  map[string]service.InteractionState
+	fetching  map[string]*previewMsg
 
 	mode    mode
 	input   textinput.Model
@@ -52,7 +60,7 @@ type Model struct {
 	height int
 }
 
-func New(ctx context.Context, store Sessions, currentID string, palette *theme.Theme) *Model {
+func New(ctx context.Context, services Services, currentID string, palette *theme.Theme) *Model {
 	ctx, cancel := context.WithCancel(ctx)
 
 	input := textinput.New()
@@ -68,8 +76,10 @@ func New(ctx context.Context, store Sessions, currentID string, palette *theme.T
 		theme:     palette,
 		ctx:       ctx,
 		cancel:    cancel,
-		store:     store,
+		services:  services,
 		currentID: currentID,
+		previews:  make(map[string]service.InteractionState),
+		fetching:  make(map[string]*previewMsg),
 		loading:   true,
 		input:     input,
 	}
@@ -85,10 +95,18 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = message.Width, message.Height
 		m.input.SetWidth(max(1, m.contentWidth()-len(m.input.Prompt)-1))
 		m.input.SetCursor(m.input.Position())
+
+		return m, m.loadVisiblePreviews()
 	case loadedMsg:
 		if message.target == m {
 			m.applyLoaded(message)
+
+			return m, m.loadVisiblePreviews()
 		}
+	case event.Event:
+		return m, m.refreshPreview(message.SessionID)
+	case *previewMsg:
+		m.applyPreview(message)
 	case savedMsg:
 		if message.target == m {
 			return m, m.applySaved(message)
@@ -142,13 +160,13 @@ func (m *Model) handleKey(key tea.KeyPressMsg) tea.Cmd {
 	case "n":
 		return open("")
 	case "up", "k":
-		m.move(-1)
+		return m.move(-1)
 	case "down", "j":
-		m.move(1)
+		return m.move(1)
 	case "pgup":
-		m.move(-m.pageSize())
+		return m.move(-m.pageSize())
 	case "pgdown":
-		m.move(m.pageSize())
+		return m.move(m.pageSize())
 	case "r", "d":
 		if m.loading || len(m.sessions) == 0 {
 			return nil

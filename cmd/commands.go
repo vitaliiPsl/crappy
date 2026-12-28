@@ -106,7 +106,7 @@ func openTerminal(ctx context.Context, manager *daemon.Manager, config tui.Confi
 	}
 
 	client, err := api.Connect(ctx, manager.SocketPath(),
-		api.WithScope(api.SubscribedSessions),
+		api.WithScope(api.AllSessions),
 		api.WithDirectory(directory),
 	)
 	if err != nil {

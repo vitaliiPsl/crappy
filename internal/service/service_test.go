@@ -29,7 +29,7 @@ func TestServicesRejectEmptySessionID(t *testing.T) {
 	app := service.Services{
 		Sessions:     service.NewSessions(h, storage.SessionStore()),
 		Executions:   service.NewExecutions(h),
-		Interactions: service.NewInteractions(h),
+		Interactions: service.NewInteractions(h, storage.EntryStore()),
 		Usage:        service.NewUsage(storage),
 	}
 
@@ -66,7 +66,7 @@ func TestServicesRejectEmptySessionID(t *testing.T) {
 	check(err)
 	check(app.Executions.Cancel(ctx, "", "execution"))
 
-	_, err = app.Interactions.List(ctx, "")
+	_, err = app.Interactions.Get(ctx, "")
 	check(err)
 	check(app.Interactions.Respond(ctx, "", "request", interaction.Answer{}))
 

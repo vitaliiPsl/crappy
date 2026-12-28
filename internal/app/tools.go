@@ -32,7 +32,7 @@ func toolTimeout(config tools.Config) agent.ToolMiddleware {
 	timeout := tools.Timeout(config)
 
 	return func(build agent.BuildContext, underlying kit.Tool) (kit.Tool, error) {
-		if underlying.Definition().Name == prompt.ToolName {
+		if underlying.Definition().Name == prompt.AskToolName {
 			return underlying, nil
 		}
 

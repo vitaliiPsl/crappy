@@ -271,7 +271,10 @@ func testModel(t *testing.T, currentID string, sessions []state.Record) *Model {
 	h := harness.New(store)
 	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
 
-	return New(t.Context(), service.NewSessions(h, store.SessionStore()), currentID, theme.Default())
+	return New(t.Context(), Services{
+		Sessions:        service.NewSessions(h, store.SessionStore()),
+		GetInteractions: service.NewInteractions(h, store.EntryStore()).Get,
+	}, currentID, theme.Default())
 }
 
 func testRecord(t *testing.T, id, title, directory string) state.Record {

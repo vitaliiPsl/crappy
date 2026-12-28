@@ -18,7 +18,7 @@ import (
 
 func TestQuestionUsesStandardToolRendering(t *testing.T) {
 	r := render.NewPlain(theme.Default())
-	call := kit.NewToolCall("question", prompt.ToolName, map[string]any{"question": "Which deadline?"})
+	call := kit.NewToolCall("question", prompt.AskToolName, map[string]any{"question": "Which deadline?"})
 
 	ordinary := kit.NewToolCall("other", "run_tool", map[string]any{"text": "Which deadline?"})
 	for _, err := range []error{nil, errors.New("interrupted")} {
@@ -30,12 +30,12 @@ func TestQuestionUsesStandardToolRendering(t *testing.T) {
 		}
 
 		want := r.ToolResult(kit.NewToolResult(ordinary, kit.ToolOutput{}, err), 80)
-		if strings.ReplaceAll(question, prompt.ToolName, ordinary.Name) != want {
+		if strings.ReplaceAll(question, prompt.AskToolName, ordinary.Name) != want {
 			t.Fatalf("question rendering differs from ordinary tools: %q", question)
 		}
 	}
 
-	if strings.ReplaceAll(r.ToolCall(call, 80), prompt.ToolName, ordinary.Name) != r.ToolCall(ordinary, 80) {
+	if strings.ReplaceAll(r.ToolCall(call, 80), prompt.AskToolName, ordinary.Name) != r.ToolCall(ordinary, 80) {
 		t.Fatal("pending question rendering differs from ordinary tools")
 	}
 }

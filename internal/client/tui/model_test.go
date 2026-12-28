@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/internal/client/tui/navigation"
 	"github.com/vitaliipsl/crappy/internal/client/tui/routes"
 	"github.com/vitaliipsl/crappy/internal/client/tui/screens/session"
@@ -12,8 +15,45 @@ import (
 	"github.com/vitaliipsl/crappy/internal/client/tui/theme"
 )
 
+func TestModelSignalsActivityInOtherSessions(t *testing.T) {
+	screen := session.New(t.Context(), session.Services{}, "session-1")
+
+	root := newTestModel(screen, &testPage{})
+	defer root.navigator.Close()
+
+	events := make(chan event.Event, 2)
+	events <- event.Event{SessionID: "session-1", Type: interaction.NotifiedEntryType}
+
+	events <- event.Event{SessionID: "session-2", Type: interaction.RequestedEntryType}
+
+	close(events)
+
+	root.events = events
+	root.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+
+	_, next := root.Update(root.waitForEvent())
+	if strings.Contains(root.View().Content, "New activity") {
+		t.Fatal("active session received a duplicate alert")
+	}
+
+	_, next = root.Update(next())
+	if !strings.Contains(root.View().Content, "New activity · Ctrl+P") {
+		t.Fatal("missing activity indicator for another session")
+	}
+
+	if message := next(); message != nil {
+		t.Fatalf("closed connection produced %v", message)
+	}
+
+	root.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+
+	if strings.Contains(root.View().Content, "New activity") {
+		t.Fatal("opening sessions did not clear the activity indicator")
+	}
+}
+
 func TestModelTogglesSessions(t *testing.T) {
-	root := newTestModel(session.New(t.Context(), session.Services{}, "session-1"), sessions.New(t.Context(), nil, "session-1", theme.Default()))
+	root := newTestModel(session.New(t.Context(), session.Services{}, "session-1"), sessions.New(t.Context(), sessions.Services{}, "session-1", theme.Default()))
 	defer root.navigator.Close()
 
 	toggle := func() {
@@ -79,6 +119,7 @@ func TestModelForwardsTerminalSize(t *testing.T) {
 func newTestModel(sessionPage, sessionsPage tea.Model) model {
 	return newModel(
 		theme.Default(),
+		nil,
 		routes.Session("session-1"),
 		map[navigation.RouteName]navigation.Factory{
 			routes.SessionName:  func(navigation.Route) tea.Model { return sessionPage },

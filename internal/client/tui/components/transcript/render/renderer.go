@@ -15,6 +15,7 @@ type Renderer interface {
 	Message(message kit.Message, width int) string
 	Stream(content []kit.Content, width int) string
 	ToolActivity(call kit.ToolCall) string
+	Update(message string) report.Output
 	Command(name string, output report.Output) report.Output
 	Compaction(generated compaction.Compaction) report.Output
 	Outcome(record execution.Record, reason kit.FinishReason, elapsed time.Duration) string

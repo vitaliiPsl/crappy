@@ -75,13 +75,14 @@ type Model struct {
 	subscription event.Subscription
 	commands     *commands.Registry
 
-	sessionID   string
-	workdir     string
-	pending     []execution.Record
-	submission  string
-	loading     map[string]bool
-	notice      error
-	terminalErr error
+	sessionID         string
+	hasSessionUpdates bool
+	workdir           string
+	pending           []execution.Record
+	submission        string
+	loading           map[string]bool
+	notice            error
+	terminalErr       error
 
 	sessionUsage kit.Usage
 	model        service.ModelSelection
@@ -158,6 +159,17 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleSubscribed(message)
 	case eventMsg:
 		return m, m.handleEvent(message)
+	case event.Event:
+		if message.SessionID == m.sessionID {
+			return m, nil
+		}
+
+		switch message.Type {
+		case interaction.RequestedEntryType, interaction.NotifiedEntryType:
+			m.hasSessionUpdates = true
+		}
+
+		return m, nil
 	case spinnerMsg:
 		return m, m.updateSpinner(message.tick)
 	case createdMsg:

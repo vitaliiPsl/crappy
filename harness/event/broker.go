@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/vitaliipsl/crappy/harness/entry"
@@ -28,15 +29,17 @@ type Broadcaster struct {
 	commitMu sync.Mutex
 
 	mu          sync.Mutex
-	subscribers map[*Stream]struct{}
+	subscribers []Subscriber
+	streams     map[*Stream]struct{}
 	closed      bool
 }
 
-func NewBroker(sessionID string, entries entry.Store) *Broadcaster {
+func NewBroker(sessionID string, entries entry.Store, subscribers ...Subscriber) *Broadcaster {
 	return &Broadcaster{
 		sessionID:   sessionID,
 		entries:     entries,
-		subscribers: make(map[*Stream]struct{}),
+		subscribers: slices.Clone(subscribers),
+		streams:     make(map[*Stream]struct{}),
 	}
 }
 
@@ -141,11 +144,13 @@ func (b *Broadcaster) Close() {
 	defer b.mu.Unlock()
 
 	b.closed = true
-	for stream := range b.subscribers {
+	b.subscribers = nil
+
+	for stream := range b.streams {
 		stream.stop(ErrClosed)
 	}
 
-	clear(b.subscribers)
+	clear(b.streams)
 }
 
 func (b *Broadcaster) register(ctx context.Context) (*Stream, error) {
@@ -157,13 +162,13 @@ func (b *Broadcaster) register(ctx context.Context) (*Stream, error) {
 	}
 
 	stream := NewSubscription(ctx)
-	b.subscribers[stream] = struct{}{}
+	b.streams[stream] = struct{}{}
 
 	context.AfterFunc(stream.ctx, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 
-		delete(b.subscribers, stream)
+		delete(b.streams, stream)
 	})
 
 	return stream, nil
@@ -171,10 +176,16 @@ func (b *Broadcaster) register(ctx context.Context) (*Stream, error) {
 
 func (b *Broadcaster) publish(event Event) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 
-	for stream := range b.subscribers {
+	subscribers := b.subscribers
+	for stream := range b.streams {
 		stream.Publish(event)
+	}
+
+	b.mu.Unlock()
+
+	for _, subscriber := range subscribers {
+		subscriber(event.clone())
 	}
 }
 

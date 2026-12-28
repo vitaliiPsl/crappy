@@ -22,6 +22,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/internal/background"
+	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/mcp"
 	"github.com/vitaliipsl/crappy/internal/memory"
 	"github.com/vitaliipsl/crappy/internal/model"
@@ -191,6 +192,65 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 	}
 }
 
+func TestRuntimeOnlyNotifiesForExplicitUpdates(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	var calls atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+
+		switch calls.Add(1) {
+		case 1:
+			_, _ = fmt.Fprintln(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","id":"update","call_id":"notice","name":"notify_user","arguments":"{\"message\":\"Build passed\"}"}]}}`)
+		case 2:
+			_, _ = fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"Tests passed"}`)
+			_, _ = fmt.Fprintln(w)
+			_, _ = fmt.Fprintln(w, `data: {"type":"response.completed","response":{"status":"completed","output":[]}}`)
+		default:
+			t.Error("unexpected model request")
+		}
+
+		_, _ = fmt.Fprintln(w)
+	}))
+	defer server.Close()
+
+	app, sessionID := newInteractionSession(ctx, t, server.URL, tools.DefaultConfig())
+
+	connection, err := app.Clients.Connect(clients.AllSessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, err := app.Sessions.Execute(ctx, sessionID, kit.NewTextContent("Check build and tests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if status, err := app.Executions.Wait(ctx, sessionID, id); err != nil || status != execution.Completed {
+		t.Fatalf("execution = %s, %v", status, err)
+	}
+
+	connection.Close()
+
+	update := <-connection.Events()
+	if update.Type != interaction.NotifiedEntryType || update.SessionID != sessionID || update.ExecutionID != id {
+		t.Fatalf("broadcast = %+v", update)
+	}
+
+	if extra, ok := <-connection.Events(); ok {
+		t.Fatalf("unexpected broadcast = %+v", extra)
+	}
+
+	state, err := app.Interactions.Get(ctx, sessionID)
+	if err != nil || len(state.Pending) != 0 || state.Latest == nil || state.Latest.Message != "Build passed" {
+		t.Fatalf("interactions = %+v, %v", state, err)
+	}
+}
+
 func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 	t.Parallel()
 
@@ -241,32 +301,16 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 	toolConfig := tools.DefaultConfig()
 	toolConfig.Timeout = 20 * time.Millisecond
 
-	runtime, err := Open(ctx, settings.Settings{
-		ConfigPath: runtimeConfig(t), SessionsPath: t.TempDir(), Scheduling: schedule.DefaultConfig(),
-		Memory: memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")}, Tools: toolConfig, MCP: mcp.DefaultConfig(),
-		Providers: []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: server.URL}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	app, sessionID := newInteractionSession(ctx, t, server.URL, toolConfig)
 
-	t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
-
-	app := runtime.Services()
-
-	opened, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := app.Context.Get(ctx, opened.ID)
+	report, err := app.Context.Get(ctx, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	found := false
 	for _, tool := range report.Tools {
-		if tool.Name == prompt.ToolName {
+		if tool.Name == prompt.AskToolName {
 			found = true
 
 			properties := tool.Schema["properties"].(map[string]any)
@@ -280,13 +324,13 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 		t.Fatalf("inspection omitted ask_user or called the model: found=%v, calls=%d", found, requests.Load())
 	}
 
-	subscription, err := app.Sessions.Subscribe(ctx, opened.ID, 0)
+	subscription, err := app.Sessions.Subscribe(ctx, sessionID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer subscription.Close()
 
-	id, err := app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Prepare a report"))
+	id, err := app.Sessions.Execute(ctx, sessionID, kit.NewTextContent("Prepare a report"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,24 +352,24 @@ func TestRuntimeWaitsForUserWithoutToolDeadline(t *testing.T) {
 	subscription.Close()
 	<-time.After(3 * toolConfig.Timeout)
 
-	if pending, err := app.Interactions.List(ctx, opened.ID); err != nil || len(pending) != 1 {
-		t.Fatalf("question expired at the tool deadline: %+v, %v", pending, err)
+	if state, err := app.Interactions.Get(ctx, sessionID); err != nil || len(state.Pending) != 1 {
+		t.Fatalf("question expired at the tool deadline: %+v, %v", state, err)
 	}
 
-	if err := app.Interactions.Respond(ctx, opened.ID, question.ID, interaction.Answer{Text: "Friday"}); err != nil {
+	if err := app.Interactions.Respond(ctx, sessionID, question.ID, interaction.Answer{Text: "Friday"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed {
+	if status, err := app.Executions.Wait(ctx, sessionID, id); err != nil || status != execution.Completed {
 		t.Fatalf("answered execution = %s, %v", status, err)
 	}
 
-	id, err = app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("A straightforward request"))
+	id, err = app.Sessions.Execute(ctx, sessionID, kit.NewTextContent("A straightforward request"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed || requests.Load() != 3 {
+	if status, err := app.Executions.Wait(ctx, sessionID, id); err != nil || status != execution.Completed || requests.Load() != 3 {
 		t.Fatalf("ordinary execution = %s, %v; model calls=%d", status, err, requests.Load())
 	}
 }
@@ -545,17 +589,6 @@ func TestRuntimeSearchesSavedMemoriesAfterRestart(t *testing.T) {
 	}
 }
 
-func runtimeConfig(t *testing.T) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("provider_id: test\nmodel_id: test-model\ncompaction:\n  threshold_tokens: 1000000\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
-}
-
 func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *testing.T) {
 	t.Parallel()
 
@@ -724,4 +757,43 @@ func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *te
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func newInteractionSession(ctx context.Context, t *testing.T, modelURL string, toolConfig tools.Config) (service.Services, string) {
+	t.Helper()
+
+	runtime, err := Open(ctx, settings.Settings{
+		ConfigPath:   runtimeConfig(t),
+		SessionsPath: t.TempDir(),
+		Scheduling:   schedule.DefaultConfig(),
+		Memory:       memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
+		Tools:        toolConfig,
+		MCP:          mcp.DefaultConfig(),
+		Providers:    []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: modelURL}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = runtime.Shutdown(context.Background()) })
+
+	app := runtime.Services()
+
+	session, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return app, session.ID
+}
+
+func runtimeConfig(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("provider_id: test\nmodel_id: test-model\ncompaction:\n  threshold_tokens: 1000000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
 }

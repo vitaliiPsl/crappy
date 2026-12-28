@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -48,8 +49,7 @@ func (m *Model) listView(rows int) string {
 		return m.theme.Subtle.Render("No sessions yet")
 	}
 
-	start := max(0, min(m.selected-rows/2, len(m.sessions)-rows))
-	end := min(start+rows, len(m.sessions))
+	start, end := m.visibleRange(rows)
 
 	items := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
@@ -76,7 +76,26 @@ func (m *Model) sessionView(index int) string {
 	title := ansi.Truncate(sessionTitle(session), max(1, width-ansi.StringWidth(current)), "…")
 	line := style.Render(marker+title) + m.theme.Subtle.Render(current)
 
-	return line + "\n  " + m.theme.Muted.Render(sessionDetails(session, width))
+	return line + "\n  " + m.detailView(session, width)
+}
+
+func (m *Model) detailView(session state.Record, width int) string {
+	interactions := m.previews[session.ID]
+	style := m.theme.Muted
+
+	var text string
+	switch {
+	case len(interactions.Pending) > 0:
+		style = m.theme.Warning
+		text = "Question · " + singleLine(interactions.Pending[0].Question.Text)
+	case interactions.Latest != nil:
+		style = m.theme.Subtle
+		text = "Update · " + singleLine(interactions.Latest.Message)
+	default:
+		text = sessionDetails(session, width)
+	}
+
+	return style.Render(ansi.Truncate(text, width, "…"))
 }
 
 func (m *Model) footerView() string {
@@ -128,6 +147,12 @@ func (m *Model) pageSize() int {
 	return visibleRows(m.listHeight(m.footerView()))
 }
 
+func (m *Model) visibleRange(rows int) (int, int) {
+	start := max(0, min(m.selected-rows/2, len(m.sessions)-rows))
+
+	return start, min(start+rows, len(m.sessions))
+}
+
 func visibleRows(height int) int {
 	return max(1, (height+1)/rowHeight)
 }
@@ -166,7 +191,7 @@ func sessionDirectory(session state.Record) string {
 		_ = json.Unmarshal(raw, &directory)
 	}
 
-	return strings.Join(strings.Fields(ansi.Strip(directory)), " ")
+	return singleLine(directory)
 }
 
 func sessionTitle(session state.Record) string {
@@ -185,4 +210,12 @@ func storedTitle(session state.Record) string {
 	metadata, _ := service.SessionMetadata(session)
 
 	return client.SessionTitle(metadata[client.SessionTitleKey])
+}
+
+func singleLine(text string) string {
+	fields := strings.FieldsFunc(ansi.Strip(text), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+
+	return strings.Join(fields, " ")
 }

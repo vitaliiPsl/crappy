@@ -6,27 +6,28 @@ import (
 	"net/url"
 
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/internal/service"
 )
 
 type InteractionsClient struct {
 	*transport
 }
 
-func (c *InteractionsClient) List(ctx context.Context, sessionID string) ([]interaction.Request, error) {
-	var requests []interaction.Request
+func (c *InteractionsClient) Get(ctx context.Context, sessionID string) (service.InteractionState, error) {
+	var state service.InteractionState
 
-	err := c.session(ctx, sessionID, "GET", "/prompts", nil, &requests)
+	err := c.session(ctx, sessionID, "GET", "/interactions", nil, &state)
 
-	return requests, err
+	return state, err
 }
 
 func (c *InteractionsClient) Respond(ctx context.Context, sessionID, requestID string, answer interaction.Answer) error {
-	return c.session(ctx, sessionID, "POST", "/prompts/"+url.PathEscape(requestID)+"/respond", answer, nil)
+	return c.session(ctx, sessionID, "POST", "/interactions/"+url.PathEscape(requestID)+"/respond", answer, nil)
 }
 
-func (h *Handler) pendingPrompts(w http.ResponseWriter, r *http.Request) {
-	requests, err := h.services.Interactions.List(r.Context(), r.PathValue("session"))
-	writeResponse(w, requests, err)
+func (h *Handler) getInteractions(w http.ResponseWriter, r *http.Request) {
+	state, err := h.services.Interactions.Get(r.Context(), r.PathValue("session"))
+	writeResponse(w, state, err)
 }
 
 func (h *Handler) respond(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,6 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.services.Interactions.Respond(r.Context(), r.PathValue("session"), r.PathValue("prompt"), answer)
+	err := h.services.Interactions.Respond(r.Context(), r.PathValue("session"), r.PathValue("request"), answer)
 	writeResponse(w, nil, err)
 }

@@ -33,10 +33,15 @@ func WithExecutor(name string, executor execution.Executor) Option {
 	return func(h *Harness) { h.executors.Register(name, executor) }
 }
 
+func WithSubscriber(subscriber event.Subscriber) Option {
+	return func(h *Harness) { h.subscribers = append(h.subscribers, subscriber) }
+}
+
 type Harness struct {
-	sessions  state.Store
-	entries   entry.Store
-	executors *execution.Registry
+	sessions    state.Store
+	entries     entry.Store
+	executors   *execution.Registry
+	subscribers []event.Subscriber
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -139,12 +144,8 @@ func (h *Harness) Session(ctx context.Context, sessionID string) (*session.Sessi
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if err := h.checkOpen(ctx); err != nil {
+	if err := h.checkSession(ctx, sessionID); err != nil {
 		return nil, err
-	}
-
-	if sessionID == "" {
-		return nil, ErrSessionRequired
 	}
 
 	if opened := h.opened[sessionID]; opened != nil {
@@ -162,12 +163,8 @@ func (h *Harness) DeleteSession(ctx context.Context, sessionID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if err := h.checkOpen(ctx); err != nil {
+	if err := h.checkSession(ctx, sessionID); err != nil {
 		return err
-	}
-
-	if sessionID == "" {
-		return ErrSessionRequired
 	}
 
 	// Keep the runtime cached while closing so lookups cannot construct a replacement.
@@ -186,6 +183,32 @@ func (h *Harness) DeleteSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+func (h *Harness) PendingPrompts(ctx context.Context, sessionID string) ([]interaction.Request, error) {
+	opened, err := h.liveSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	if opened == nil {
+		return []interaction.Request{}, nil
+	}
+
+	return opened.PendingPrompts(ctx)
+}
+
+func (h *Harness) Respond(ctx context.Context, sessionID, requestID string, answer interaction.Answer) error {
+	opened, err := h.liveSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+
+	if opened == nil {
+		return interaction.ErrNotFound
+	}
+
+	return opened.Respond(ctx, requestID, answer)
+}
+
 func (h *Harness) checkOpen(ctx context.Context) error {
 	if h.ctx.Err() != nil {
 		return ErrClosed
@@ -194,9 +217,39 @@ func (h *Harness) checkOpen(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func (h *Harness) checkSession(ctx context.Context, sessionID string) error {
+	if err := h.checkOpen(ctx); err != nil {
+		return err
+	}
+
+	if sessionID == "" {
+		return ErrSessionRequired
+	}
+
+	return nil
+}
+
+func (h *Harness) liveSession(ctx context.Context, sessionID string) (*session.Session, error) {
+	if err := h.checkSession(ctx, sessionID); err != nil {
+		return nil, err
+	}
+
+	h.mu.Lock()
+	opened := h.opened[sessionID]
+	h.mu.Unlock()
+
+	if opened != nil {
+		return opened, nil
+	}
+
+	_, err := h.sessions.Get(ctx, sessionID)
+
+	return nil, err
+}
+
 func (h *Harness) openSession(caller context.Context, sessionID string) (*session.Session, error) {
 	values := state.New(h.sessions, sessionID)
-	events := event.NewBroker(sessionID, h.entries)
+	events := event.NewBroker(sessionID, h.entries, h.subscribers...)
 	interactions := interaction.NewBroker(h.ctx, sessionID, events)
 
 	opened, err := session.New(h.ctx, sessionID, values, h.entries, events, interactions, h.executors)

@@ -122,6 +122,14 @@ func (r *Plain) ToolActivity(call kit.ToolCall) string {
 	return "Running " + compactToolDetail(call.Name)
 }
 
+func (r *Plain) Update(message string) report.Output {
+	content := r.theme.Primary.Bold(true).Render("Update") + "  " + cleanText(message)
+
+	return func(width int) string {
+		return r.assistant.Width(width).Render(content)
+	}
+}
+
 func (r *Plain) Image(image kit.Image) string {
 	return r.media("image", image.MIMEType, image.URI)
 }

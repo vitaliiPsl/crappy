@@ -39,6 +39,7 @@ func (*Model) newSession() tea.Cmd {
 }
 
 func (m *Model) showSessions() tea.Cmd {
+	m.hasSessionUpdates = false
 	sessionID := m.sessionID
 
 	return func() tea.Msg {

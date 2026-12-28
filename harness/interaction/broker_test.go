@@ -83,6 +83,40 @@ func TestBrokerAnswersAndRecordsInteraction(t *testing.T) {
 	}
 }
 
+func TestBrokerNotifiesWithoutAConnectedClient(t *testing.T) {
+	t.Parallel()
+
+	events := event.NewBroker("session", entry.NewMemoryStore())
+	defer events.Close()
+
+	broker := interaction.NewBroker(t.Context(), "session", events)
+	defer broker.Close()
+
+	if err := broker.Notify(t.Context(), "execution", "Draft ready"); err != nil {
+		t.Fatal(err)
+	}
+
+	if pending, err := broker.Pending(t.Context()); err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+
+	replayed := <-subscribe(t, events).Events()
+	if replayed.Type != interaction.NotifiedEntryType || replayed.ExecutionID != "execution" {
+		t.Fatalf("replayed event = %+v", replayed)
+	}
+
+	var notification interaction.Notification
+	if err := json.Unmarshal(replayed.Payload, &notification); err != nil || notification.Message != "Draft ready" {
+		t.Fatalf("notification = %+v, %v", notification, err)
+	}
+
+	broker.Close()
+
+	if err := broker.Notify(t.Context(), "execution", "Late"); !errors.Is(err, interaction.ErrClosed) {
+		t.Fatalf("notify after close = %v", err)
+	}
+}
+
 func TestBrokerPendingCopiesChoices(t *testing.T) {
 	t.Parallel()
 

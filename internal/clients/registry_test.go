@@ -7,8 +7,35 @@ import (
 	"testing"
 
 	"github.com/vitaliipsl/crappy/harness/event"
+	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/internal/clients"
 )
+
+func TestRegistryBroadcastsOnlyCommittedInteractions(t *testing.T) {
+	t.Parallel()
+
+	registry := clients.NewRegistry()
+	connection := connect(t, registry, clients.AllSessions)
+
+	registry.BroadcastInteraction(event.Event{SessionID: "one", Type: interaction.NotifiedEntryType})
+	registry.BroadcastInteraction(event.Event{SessionID: "one", EntryID: 1, Type: "other"})
+
+	want := []string{interaction.NotifiedEntryType, interaction.RequestedEntryType, interaction.AnsweredEntryType, interaction.CancelledEntryType}
+	for i, kind := range want {
+		registry.BroadcastInteraction(event.Event{SessionID: "one", EntryID: uint64(i + 2), Type: kind})
+	}
+
+	connection.Close()
+
+	var got []string
+	for value := range connection.Events() {
+		got = append(got, value.Type)
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("received %v, want %v", got, want)
+	}
+}
 
 func TestRegistryRoutesUntilLastSubscriptionCloses(t *testing.T) {
 	t.Parallel()

@@ -14,6 +14,10 @@ type Publisher interface {
 	Commit(ctx context.Context, executionID, entryType string, payloads ...any) error
 }
 
+// Subscriber runs inline and must tolerate concurrent calls without
+// blocking or calling back into the publishing session.
+type Subscriber func(Event)
+
 type Event struct {
 	EntryID     uint64 `json:"entry_id,omitempty"`
 	SessionID   string `json:"session_id"`
