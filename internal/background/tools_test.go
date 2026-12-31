@@ -19,7 +19,7 @@ func TestGetToolCapsTextStructuredOutputAndErrors(t *testing.T) {
 	manager := newTestManager(t, time.Hour)
 	large := strings.Repeat("long output\n", 1000)
 
-	record, err := manager.Start(t.Context(), "session", "bash", time.Minute, func(context.Context) (kit.ToolOutput, error) {
+	record, err := manager.Start(t.Context(), jobRequest("session", time.Minute), func(context.Context) (kit.ToolOutput, error) {
 		return kit.ToolOutput{
 			Content:    []kit.Content{kit.NewTextContent(large)},
 			Structured: map[string]any{"result": large},

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vitaliipsl/crappy/harness"
+	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session"
 	"github.com/vitaliipsl/crappy/internal/input"
 )
@@ -28,16 +29,16 @@ func (d *ExecutionDispatcher) Dispatch(ctx context.Context, record Record) (stri
 		return "", err
 	}
 
-	running, err := unfinished(ctx, opened, record.ExecutionID)
+	running, err := unfinished(ctx, opened, record.LastExecutionID)
 	if err != nil {
 		return "", err
 	}
 
 	if running {
-		return record.ExecutionID, nil
+		return record.LastExecutionID, nil
 	}
 
-	current, err := opened.Execute(ctx, input.Scheduled(record.ID, requestText(record)))
+	current, err := opened.Execute(ctx, scheduledRequest(record))
 	if err != nil {
 		return "", err
 	}
@@ -61,6 +62,16 @@ func unfinished(ctx context.Context, opened *session.Session, executionID string
 	}
 
 	return !status.Terminal(), nil
+}
+
+func scheduledRequest(record Record) execution.Request {
+	return input.Automated(requestText(record), map[string]string{
+		"origin":              "schedule",
+		"schedule_id":         record.ID,
+		"scheduled_at":        record.At.UTC().Format(time.RFC3339Nano),
+		"created_by":          record.CreatedBy,
+		"source_execution_id": record.SourceExecutionID,
+	})
 }
 
 func requestText(record Record) string {

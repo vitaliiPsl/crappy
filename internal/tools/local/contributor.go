@@ -42,7 +42,7 @@ func (c *Contributor) Contribute(ctx context.Context, build agent.BuildContext) 
 	timezone := time.Now().Format("MST (UTC-07:00)")
 	instructions := fmt.Sprintf(instructionsTemplate, directory, runtime.GOOS, shell, timezone)
 
-	shellTool, err := background.NewTool(c.jobs, build.SessionID, bash.New(directory, shell))
+	shellTool, err := background.NewTool(c.jobs, build.SessionID, build.ExecutionID, bash.New(directory, shell))
 	if err != nil {
 		return agent.Contribution{}, err
 	}

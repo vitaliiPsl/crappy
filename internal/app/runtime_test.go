@@ -776,6 +776,15 @@ func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *te
 			}
 
 			if record.Status.Terminal() {
+				var message kit.Message
+				if err := json.Unmarshal(record.Input, &message); err != nil {
+					t.Fatal(err)
+				}
+
+				if message.Metadata["job_id"] != jobID.Load() || message.Metadata["source_execution_id"] != first {
+					t.Fatalf("completion lost its launcher: %+v", message.Metadata)
+				}
+
 				if record.Status != execution.Completed || requests.Load() != 4 {
 					t.Fatalf("completion execution = %+v, requests=%d", record, requests.Load())
 				}

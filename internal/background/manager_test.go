@@ -34,7 +34,7 @@ func TestManagerJobOutlivesCallerDeadline(t *testing.T) {
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
 
-	record, err := manager.Start(caller, "session", "bash", time.Minute, func(ctx context.Context) (kit.ToolOutput, error) {
+	record, err := manager.Start(caller, jobRequest("session", time.Minute), func(ctx context.Context) (kit.ToolOutput, error) {
 		started <- ctx
 
 		select {
@@ -83,7 +83,7 @@ func TestManagerScopesJobsAndCancelsRunningWork(t *testing.T) {
 
 	manager := newTestManager(t, time.Hour)
 
-	record, err := manager.Start(t.Context(), "first", "bash", time.Minute, func(ctx context.Context) (kit.ToolOutput, error) {
+	record, err := manager.Start(t.Context(), jobRequest("first", time.Minute), func(ctx context.Context) (kit.ToolOutput, error) {
 		<-ctx.Done()
 
 		return kit.ToolOutput{}, ctx.Err()
@@ -123,7 +123,7 @@ func TestManagerRecordsTimeoutErrorsAndPanics(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		timeout time.Duration
-		execute func(context.Context) (kit.ToolOutput, error)
+		execute ExecuteFunc
 		error   string
 	}{
 		{
@@ -158,7 +158,7 @@ func TestManagerRecordsTimeoutErrorsAndPanics(t *testing.T) {
 
 			manager := newTestManager(t, time.Hour)
 
-			record, err := manager.Start(t.Context(), "session", "bash", test.timeout, test.execute)
+			record, err := manager.Start(t.Context(), jobRequest("session", test.timeout), test.execute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +180,7 @@ func TestManagerShutdownCancelsAndWaitsForTools(t *testing.T) {
 	cancelled := make(chan struct{})
 	release := make(chan struct{})
 
-	_, err := manager.Start(t.Context(), "session", "bash", time.Minute, func(ctx context.Context) (kit.ToolOutput, error) {
+	_, err := manager.Start(t.Context(), jobRequest("session", time.Minute), func(ctx context.Context) (kit.ToolOutput, error) {
 		<-ctx.Done()
 		close(cancelled)
 		<-release
@@ -206,7 +206,7 @@ func TestManagerShutdownCancelsAndWaitsForTools(t *testing.T) {
 		t.Fatal(t.Context().Err())
 	}
 
-	_, err = manager.Start(t.Context(), "session", "bash", time.Second, func(context.Context) (kit.ToolOutput, error) {
+	_, err = manager.Start(t.Context(), jobRequest("session", time.Second), func(context.Context) (kit.ToolOutput, error) {
 		t.Error("job started after shutdown")
 
 		return kit.ToolOutput{}, nil
@@ -216,27 +216,40 @@ func TestManagerShutdownCancelsAndWaitsForTools(t *testing.T) {
 	}
 }
 
-func TestManagerEnforcesConfiguredTimeoutLimit(t *testing.T) {
+func TestManagerRejectsInvalidStartRequests(t *testing.T) {
 	t.Parallel()
 
 	manager := newTestManager(t, time.Second)
 
-	for _, timeout := range []time.Duration{0, -time.Second, time.Second + time.Nanosecond} {
-		_, err := manager.Start(t.Context(), "session", "bash", timeout, func(context.Context) (kit.ToolOutput, error) {
-			t.Error("started a job with an invalid timeout")
+	for _, request := range []StartRequest{
+		{SourceExecutionID: "launcher", Tool: "bash", Timeout: time.Second},
+		{SessionID: "session", Tool: "bash", Timeout: time.Second},
+		{SessionID: "session", SourceExecutionID: "launcher", Timeout: time.Second},
+		jobRequest("session", 0),
+		jobRequest("session", -time.Second),
+		jobRequest("session", time.Second+time.Nanosecond),
+	} {
+		_, err := manager.Start(t.Context(), request, func(context.Context) (kit.ToolOutput, error) {
+			t.Error("started an invalid job")
 
 			return kit.ToolOutput{}, nil
 		})
-		if err == nil {
-			t.Fatalf("accepted timeout %s", timeout)
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("start with %+v = %v, want ErrInvalid", request, err)
+		}
+
+		if records, err := manager.List(t.Context(), request.SessionID); err != nil || len(records) != 0 {
+			t.Fatalf("invalid request created jobs: %+v, %v", records, err)
 		}
 	}
+}
 
-	if records, err := manager.List(t.Context(), "session"); err != nil || len(records) != 0 {
-		t.Fatalf("invalid timeouts created jobs: %+v, %v", records, err)
-	}
+func TestManagerAcceptsConfiguredTimeoutLimit(t *testing.T) {
+	t.Parallel()
 
-	_, err := manager.Start(t.Context(), "session", "bash", time.Second, func(context.Context) (kit.ToolOutput, error) {
+	manager := newTestManager(t, time.Second)
+
+	_, err := manager.Start(t.Context(), jobRequest("session", time.Second), func(context.Context) (kit.ToolOutput, error) {
 		return kit.NewToolOutput(kit.NewTextContent("done")), nil
 	})
 	if err != nil {
@@ -245,6 +258,15 @@ func TestManagerEnforcesConfiguredTimeoutLimit(t *testing.T) {
 
 	if finished := receiveCompletion(t.Context(), t, manager); finished.State != Completed {
 		t.Fatalf("job at the timeout limit = %+v", finished)
+	}
+}
+
+func jobRequest(sessionID string, timeout time.Duration) StartRequest {
+	return StartRequest{
+		SessionID:         sessionID,
+		SourceExecutionID: "launcher",
+		Tool:              "bash",
+		Timeout:           timeout,
 	}
 }
 

@@ -22,7 +22,8 @@ func TestManagerDoesNotConfirmFailedWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := manager.Create(ctx, "session", "work", time.Now()); !errors.Is(err, store.err) {
+	request := CreateRequest{SessionID: "session", CreatedBy: CreatedByUser, Instruction: "work", At: time.Now()}
+	if _, err := manager.Create(ctx, request); !errors.Is(err, store.err) {
 		t.Fatalf("create = %v", err)
 	}
 
@@ -32,7 +33,7 @@ func TestManagerDoesNotConfirmFailedWrites(t *testing.T) {
 
 	store.err = nil
 
-	record, err := manager.Create(ctx, "session", "work", time.Now())
+	record, err := manager.Create(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +45,30 @@ func TestManagerDoesNotConfirmFailedWrites(t *testing.T) {
 
 	if record, err := manager.Get(ctx, "session", record.ID); err != nil || record.State != Scheduled {
 		t.Fatalf("failed cancellation changed state: %+v, %v", record, err)
+	}
+}
+
+func TestManagerRejectsInvalidCreateRequests(t *testing.T) {
+	t.Parallel()
+
+	manager, err := NewManager(t.Context(), NewJSONStore(filepath.Join(t.TempDir(), "schedules.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	at := time.Now()
+	for _, request := range []CreateRequest{
+		{CreatedBy: CreatedByUser, Instruction: "check CI", At: at},
+		{SessionID: "session", CreatedBy: CreatedByUser, At: at},
+		{SessionID: "session", CreatedBy: CreatedByUser, Instruction: " \t\n", At: at},
+		{SessionID: "session", Instruction: "check CI", At: at},
+		{SessionID: "session", CreatedBy: "unknown", Instruction: "check CI", At: at},
+		{SessionID: "session", CreatedBy: CreatedByUser, SourceExecutionID: "execution", Instruction: "check CI", At: at},
+		{SessionID: "session", CreatedBy: CreatedByAgent, Instruction: "check CI", At: at},
+	} {
+		if _, err := manager.Create(t.Context(), request); !errors.Is(err, ErrInvalid) {
+			t.Errorf("create with %+v = %v, want ErrInvalid", request, err)
+		}
 	}
 }
 
@@ -85,7 +110,12 @@ func TestManagerRetriesUnrecordedDispatchAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	record, err := manager.Create(ctx, "session", "write the report", time.Now().Add(-time.Hour))
+	record, err := manager.Create(ctx, CreateRequest{
+		SessionID:   "session",
+		CreatedBy:   CreatedByUser,
+		Instruction: "write the report",
+		At:          time.Now().Add(-time.Hour),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +166,12 @@ func TestManagerCancellationAndDueTimes(t *testing.T) {
 			at = now.Add(time.Hour)
 		}
 
-		record, err := manager.Create(ctx, "session", instruction, at)
+		record, err := manager.Create(ctx, CreateRequest{
+			SessionID:   "session",
+			CreatedBy:   CreatedByUser,
+			Instruction: instruction,
+			At:          at,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,14 +227,22 @@ func TestManagerReschedulesRecurringDispatch(t *testing.T) {
 
 	ctx := t.Context()
 
-	manager, err := NewManager(ctx, NewJSONStore(filepath.Join(t.TempDir(), "schedules.json")))
+	store := NewJSONStore(filepath.Join(t.TempDir(), "schedules.json"))
+
+	manager, err := NewManager(ctx, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	before := time.Now()
 
-	record, err := manager.CreateRecurring(ctx, "session", "check the inbox", "CRON_TZ=UTC 0 9 * * *")
+	record, err := manager.Create(ctx, CreateRequest{
+		SessionID:         "session",
+		CreatedBy:         CreatedByAgent,
+		SourceExecutionID: "creator",
+		Instruction:       "check the inbox",
+		Cron:              "CRON_TZ=UTC 0 9 * * *",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +255,11 @@ func TestManagerReschedulesRecurringDispatch(t *testing.T) {
 
 	ids := []string{"first", "second"}
 	calls := 0
-	dispatcher := dispatchFunc(func(context.Context, Record) (string, error) {
+	dispatcher := dispatchFunc(func(_ context.Context, due Record) (string, error) {
+		if due.CreatedBy != CreatedByAgent || due.SourceExecutionID != "creator" {
+			t.Fatalf("occurrence %d lost creator: %+v", calls, due)
+		}
+
 		calls++
 
 		return ids[calls-1], nil
@@ -223,8 +270,13 @@ func TestManagerReschedulesRecurringDispatch(t *testing.T) {
 	}
 
 	record, err = manager.Get(ctx, "session", record.ID)
-	if err != nil || record.State != Scheduled || !record.At.Equal(first.Add(24*time.Hour)) || record.ExecutionID != "first" {
+	if err != nil || record.State != Scheduled || !record.At.Equal(first.Add(24*time.Hour)) || record.LastExecutionID != "first" {
 		t.Fatalf("after first occurrence = %+v, %v", record, err)
+	}
+
+	manager, err = NewManager(ctx, store)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	if err := manager.DispatchDue(ctx, first.Add(73*time.Hour), dispatcher); err != nil {
@@ -232,7 +284,7 @@ func TestManagerReschedulesRecurringDispatch(t *testing.T) {
 	}
 
 	record, err = manager.Get(ctx, "session", record.ID)
-	if err != nil || calls != 2 || !record.At.Equal(first.Add(96*time.Hour)) || record.ExecutionID != "second" {
+	if err != nil || calls != 2 || !record.At.Equal(first.Add(96*time.Hour)) || record.LastExecutionID != "second" {
 		t.Fatalf("missed occurrences were not coalesced: %+v, %v; dispatches = %d", record, err, calls)
 	}
 
@@ -260,7 +312,8 @@ func TestManagerRejectsInvalidCron(t *testing.T) {
 		"@daily", "@weekly", "@every 1h", "@every 0s", "@every -1h",
 		"CRON_TZ=UTC @daily",
 	} {
-		if _, err := manager.CreateRecurring(ctx, "session", "work", spec); !errors.Is(err, ErrInvalid) {
+		request := CreateRequest{SessionID: "session", CreatedBy: CreatedByUser, Instruction: "work", Cron: spec}
+		if _, err := manager.Create(ctx, request); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("cron %q = %v", spec, err)
 		}
 	}

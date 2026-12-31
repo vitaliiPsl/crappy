@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -50,17 +51,33 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 	}
 
 	dispatcher := NewExecutionDispatcher(h)
-	record := Record{ID: "schedule-id", SessionID: opened.ID(), Instruction: "check the inbox", At: time.Now(), Cron: "0 0 * * *"}
+	record := Record{
+		ID:                "schedule-id",
+		SessionID:         opened.ID(),
+		CreatedBy:         CreatedByAgent,
+		SourceExecutionID: "creator",
+		Instruction:       "check the inbox",
+		At:                time.Now().UTC(),
+		Cron:              "0 0 * * *",
+	}
 
 	first, err := dispatcher.Dispatch(ctx, record)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	wantMetadata := map[string]string{
+		"origin":              "schedule",
+		"schedule_id":         record.ID,
+		"scheduled_at":        record.At.Format(time.RFC3339Nano),
+		"created_by":          CreatedByAgent,
+		"source_execution_id": "creator",
+	}
+
 	select {
 	case message := <-requests:
-		if message.Metadata["origin"] != "schedule" || message.Metadata["schedule_id"] != record.ID {
-			t.Fatalf("scheduled input metadata = %v", message.Metadata)
+		if !maps.Equal(message.Metadata, wantMetadata) {
+			t.Fatalf("scheduled input metadata = %v, want %v", message.Metadata, wantMetadata)
 		}
 
 		text := kit.ContentsText(message.Content)
@@ -73,7 +90,7 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	record.ExecutionID = first
+	record.LastExecutionID = first
 	if skipped, err := dispatcher.Dispatch(ctx, record); err != nil || skipped != first {
 		t.Fatalf("dispatch during unfinished run = %s, %v; want %s", skipped, err, first)
 	}
@@ -81,12 +98,24 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 	close(release)
 	waitCompleted(ctx, t, h, opened.ID(), first)
 
+	record.At = record.At.Add(24 * time.Hour)
+
 	second, err := dispatcher.Dispatch(ctx, record)
 	if err != nil || second == first {
 		t.Fatalf("dispatch after finished run = %s, %v", second, err)
 	}
 
 	waitCompleted(ctx, t, h, opened.ID(), second)
+
+	wantMetadata["scheduled_at"] = record.At.Format(time.RFC3339Nano)
+	select {
+	case message := <-requests:
+		if !maps.Equal(message.Metadata, wantMetadata) {
+			t.Fatalf("second occurrence metadata = %v, want %v", message.Metadata, wantMetadata)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 
 	entries, err := opened.Entries(ctx, 0)
 	if err != nil {

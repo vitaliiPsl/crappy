@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
+
+type ExecuteFunc func(context.Context) (kit.ToolOutput, error)
 
 type job struct {
 	result Result
@@ -49,12 +49,12 @@ func (m *Manager) MaxTimeout() time.Duration {
 	return m.maxTimeout
 }
 
-func (m *Manager) Start(
-	ctx context.Context,
-	sessionID, tool string,
-	timeout time.Duration,
-	execute func(context.Context) (kit.ToolOutput, error),
-) (Record, error) {
+func (m *Manager) Start(ctx context.Context, request StartRequest, execute ExecuteFunc) (Record, error) {
+	record, err := newRecord(request, m.maxTimeout)
+	if err != nil {
+		return Record{}, err
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -66,24 +66,14 @@ func (m *Manager) Start(
 		return Record{}, ErrClosed
 	}
 
-	if timeout <= 0 || timeout > m.maxTimeout {
-		return Record{}, fmt.Errorf("background timeout must be positive and at most %s", m.maxTimeout)
-	}
-
-	// Admission uses the caller's context; execution has an independent deadline
-	// and survives cancellation of the agent that launched it.
-	jobCtx, cancel := context.WithTimeout(m.ctx, timeout)
-	record := Record{
-		ID:        uuid.NewString(),
-		SessionID: sessionID,
-		Tool:      tool,
-		State:     Running,
-	}
+	// Jobs outlive the execution that launched them.
+	jobCtx, cancel := context.WithTimeout(m.ctx, request.Timeout)
 	m.jobs[record.ID] = &job{result: Result{Record: record}, cancel: cancel}
+
 	m.running.Go(func() {
 		defer cancel()
 
-		output, err := invoke(jobCtx, tool, execute)
+		output, err := invoke(jobCtx, record.Tool, execute)
 		finished := m.finish(jobCtx, record.ID, output, err)
 
 		select {
@@ -186,7 +176,7 @@ func (m *Manager) finish(ctx context.Context, id string, output kit.ToolOutput, 
 	return current.result.Record
 }
 
-func invoke(ctx context.Context, tool string, execute func(context.Context) (kit.ToolOutput, error)) (output kit.ToolOutput, err error) {
+func invoke(ctx context.Context, tool string, execute ExecuteFunc) (output kit.ToolOutput, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("tool %q panicked: %v", tool, recovered)

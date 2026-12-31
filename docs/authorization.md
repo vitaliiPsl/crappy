@@ -126,10 +126,11 @@ new prompt appears. Exercise `review` with the temporary `ask` fallback.
 
 ### 3. Preserve input origin (complete)
 
-Crappy's [input constructors](../internal/input/input.go) set `kit.Message.Metadata`
-at the service or dispatcher boundary. Client requests use `origin=user`,
-scheduled work uses `origin=schedule` with `schedule_id`, and job completions
-use `origin=background` with `job_id`. Treat missing origin as unknown.
+The [service](../internal/service/session.go) uses `input.User` for client
+requests (`origin=user`). Each dispatcher supplies its own metadata to
+[`input.Automated`](../internal/input/input.go). Scheduled work carries
+`origin=schedule` with `schedule_id`, and job completions carry
+`origin=background` with `job_id`. Treat missing origin as unknown.
 
 The queue stores the whole message. Live [steering](../harness/session/steering.go)
 stays in memory until the executor commits the message or the session queues
@@ -141,18 +142,20 @@ source. The original automated inputs should retain their own origins.
 Exercise both steering paths and a failed journal write. Verify the model
 sees the same content as before and resume never duplicates an input.
 
-### 4. Link automated work to its source
+### 4. Link automated work to its source (complete)
 
-Record how a schedule was created. A [client-created schedule](../internal/service/schedule.go)
-and an [agent-created schedule](../internal/schedule/tools.go) have different
-origins. For the latter, link to the creating execution and the instructions
-available at creation. Keep that link separate from the [last dispatched
-execution](../internal/schedule/manager.go). Identify a firing by schedule ID
-and due time.
+[Schedule records](../internal/schedule/schedule.go) distinguish `created_by=user`
+for direct client requests from `created_by=agent` for tool calls. Agent-created
+schedules keep the creating execution in `source_execution_id`. The existing
+`execution_id` identifies the last dispatch and can change on each recurrence.
+Each scheduled message captures the creator, source execution when available,
+schedule ID and the occurrence's UTC due time (`scheduled_at`).
 
-Carry the originating execution ID and job ID through [background work](../internal/background/tool.go).
-A completion may arrive while another task is active in the same session.
-It must never transfer authority between those tasks.
+[Background jobs](../internal/background/job.go) keep the launching execution in
+`source_execution_id`. Completion messages carry that ID and `job_id` even when
+steering another execution. The journal retains the link after the in-memory
+job is gone. A link establishes origin and never grants permission. Missing
+links stay unknown.
 
 **Check** — Fire a recurring schedule twice across a restart. Both occurrences
 trace to the original request. Complete a job from task A during task B and

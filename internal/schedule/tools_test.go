@@ -20,7 +20,7 @@ func TestToolsPersistAndScopeSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tools := NewTools(manager, "first")
+	tools := NewTools(manager, "first", "creator")
 
 	created := callTool[Record](t, tools, "schedule_create", map[string]any{
 		"instruction": "write a report", "at": "2027-01-02T09:30:00+08:00",
@@ -34,14 +34,18 @@ func TestToolsPersistAndScopeSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tools = NewTools(restored, "first")
+	tools = NewTools(restored, "first", "other")
 
 	listed := callTool[[]Record](t, tools, "schedule_list", map[string]any{})
 	if len(listed) != 1 || listed[0].ID != created.ID || listed[0].Instruction != created.Instruction {
 		t.Fatalf("restored schedules = %+v", listed)
 	}
 
-	other := NewTools(restored, "second")
+	if listed[0].CreatedBy != CreatedByAgent || listed[0].SourceExecutionID != "creator" {
+		t.Fatalf("restored creator = %+v", listed[0])
+	}
+
+	other := NewTools(restored, "second", "other")
 
 	_, err = findTool(t, other, "schedule_cancel").Execute(kit.NewRunContext(t.Context()), kit.NewToolCall("call", "schedule_cancel", map[string]any{"id": created.ID}))
 	if !errors.Is(err, ErrNotFound) {
@@ -75,7 +79,7 @@ func TestCreateToolRequiresTimestamp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tool := findTool(t, NewTools(manager, "session"), "schedule_create")
+	tool := findTool(t, NewTools(manager, "session", "creator"), "schedule_create")
 
 	for _, at := range []string{"", "invalid", "2027-01-02T09:30:00"} {
 		_, err := tool.Execute(kit.NewRunContext(t.Context()), kit.NewToolCall("call", "schedule_create", map[string]any{
@@ -95,7 +99,7 @@ func TestCreateToolSchedulesRecurringWork(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tools := NewTools(manager, "session")
+	tools := NewTools(manager, "session", "creator")
 
 	created := callTool[Record](t, tools, "schedule_create", map[string]any{
 		"instruction": "check the inbox", "cron": "0 * * * *",

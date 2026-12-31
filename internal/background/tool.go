@@ -12,7 +12,7 @@ import (
 
 const timeoutArgument = "background_timeout_seconds"
 
-func NewTool(manager *Manager, sessionID string, underlying kit.Tool) (kit.Tool, error) {
+func NewTool(manager *Manager, sessionID, executionID string, underlying kit.Tool) (kit.Tool, error) {
 	maxSeconds := int64(manager.MaxTimeout() / time.Second)
 
 	return tool.Wrap(underlying, []tool.Argument{{
@@ -34,7 +34,14 @@ func NewTool(manager *Manager, sessionID string, underlying kit.Tool) (kit.Tool,
 			return kit.ToolOutput{}, err
 		}
 
-		record, err := manager.Start(run.Context, sessionID, call.Name, timeout, func(ctx context.Context) (kit.ToolOutput, error) {
+		request := StartRequest{
+			SessionID:         sessionID,
+			SourceExecutionID: executionID,
+			Tool:              call.Name,
+			Timeout:           timeout,
+		}
+
+		record, err := manager.Start(run.Context, request, func(ctx context.Context) (kit.ToolOutput, error) {
 			return next(kit.NewRunContext(ctx), call)
 		})
 		if err != nil {

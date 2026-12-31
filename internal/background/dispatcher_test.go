@@ -3,6 +3,7 @@ package background
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -50,8 +51,13 @@ func TestDispatcherSteersActiveExecutionOrStartsNewExecution(t *testing.T) {
 						t.Errorf("completion notice = %+v", message)
 					}
 
-					if message.Metadata["origin"] != "background" || message.Metadata["job_id"] != "job-id" {
-						t.Errorf("completion metadata = %v", message.Metadata)
+					want := map[string]string{
+						"origin":              "background",
+						"job_id":              "job-id",
+						"source_execution_id": "launcher",
+					}
+					if !maps.Equal(message.Metadata, want) {
+						t.Errorf("completion metadata = %v, want %v", message.Metadata, want)
 					}
 
 					delivered <- params.ExecutionID
@@ -96,7 +102,15 @@ func TestDispatcherSteersActiveExecutionOrStartsNewExecution(t *testing.T) {
 			}
 
 			dispatcher := NewExecutionDispatcher(h)
-			if err := dispatcher.Dispatch(ctx, Record{ID: "job-id", SessionID: opened.ID(), Tool: "bash", State: Completed}); err != nil {
+			completion := Record{
+				ID:                "job-id",
+				SessionID:         opened.ID(),
+				SourceExecutionID: "launcher",
+				Tool:              "bash",
+				State:             Completed,
+			}
+
+			if err := dispatcher.Dispatch(ctx, completion); err != nil {
 				t.Fatal(err)
 			}
 

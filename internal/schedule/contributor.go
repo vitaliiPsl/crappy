@@ -23,6 +23,6 @@ func (c *Contributor) Contribute(_ context.Context, build agent.BuildContext) (a
 	return agent.Contribution{
 		Source:       "Scheduling",
 		Instructions: []string{instructions},
-		Tools:        NewTools(c.manager, build.SessionID),
+		Tools:        NewTools(c.manager, build.SessionID, build.ExecutionID),
 	}, nil
 }

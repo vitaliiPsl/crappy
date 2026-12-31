@@ -32,7 +32,7 @@ func TestToolBackgroundTimeoutExceedsForegroundLimit(t *testing.T) {
 		}
 	})
 
-	wrapped, err := NewTool(manager, "session", underlying)
+	wrapped, err := NewTool(manager, "session", "launcher", underlying)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,8 @@ func TestToolBackgroundTimeoutExceedsForegroundLimit(t *testing.T) {
 
 	close(release)
 
-	if finished := receiveCompletion(ctx, t, manager); finished.ID != admitted.ID || finished.State != Completed {
+	finished := receiveCompletion(ctx, t, manager)
+	if finished.ID != admitted.ID || finished.State != Completed || finished.SourceExecutionID != "launcher" {
 		t.Fatalf("job did not complete after launcher cancellation: %+v", finished)
 	}
 }
@@ -91,7 +92,7 @@ func TestToolForegroundAndInvalidBackgroundTimeouts(t *testing.T) {
 		return input.Value, nil
 	})
 
-	wrapped, err := NewTool(manager, "session", underlying)
+	wrapped, err := NewTool(manager, "session", "launcher", underlying)
 	if err != nil {
 		t.Fatal(err)
 	}

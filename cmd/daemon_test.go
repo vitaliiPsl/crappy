@@ -76,6 +76,10 @@ func TestServeExposesAssistantOverSocket(t *testing.T) {
 		t.Fatalf("created schedule = %+v, %v", created, err)
 	}
 
+	if created.CreatedBy != schedule.CreatedByUser || created.SourceExecutionID != "" {
+		t.Fatalf("client schedule creator = %+v", created)
+	}
+
 	cancelled, err := client.Schedules.Cancel(ctx, session.ID, created.ID)
 	if err != nil || cancelled.ID != created.ID || cancelled.State != schedule.Cancelled {
 		t.Fatalf("cancelled schedule = %+v, %v", cancelled, err)
@@ -174,6 +178,10 @@ func TestServeRunsScheduledWorkWithoutConnectedClient(t *testing.T) {
 	record, err := reconnected.Schedules.Get(ctx, session.ID, records[0].ID)
 	if err != nil || record.State != schedule.Dispatched {
 		t.Fatalf("schedule after reconnect = %+v, %v", record, err)
+	}
+
+	if record.CreatedBy != schedule.CreatedByAgent || record.SourceExecutionID != id || record.LastExecutionID != scheduledID {
+		t.Fatalf("schedule executions after reconnect = %+v", record)
 	}
 
 	if calls.Load() != 4 {

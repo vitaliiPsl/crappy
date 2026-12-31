@@ -14,16 +14,15 @@ func User(content ...kit.Content) execution.Request {
 	return execution.NewRequest(agent.ExecutorName, message)
 }
 
-func Scheduled(scheduleID, text string) execution.Request {
+func Automated(text string, metadata map[string]string) execution.Request {
 	message := kit.NewUserMessage(kit.NewTextContent(text))
-	message.Metadata = map[string]string{"origin": "schedule", "schedule_id": scheduleID}
+	message.Metadata = make(map[string]string, len(metadata))
 
-	return execution.NewRequest(agent.ExecutorName, message)
-}
-
-func JobCompletion(jobID, text string) execution.Request {
-	message := kit.NewUserMessage(kit.NewTextContent(text))
-	message.Metadata = map[string]string{"origin": "background", "job_id": jobID}
+	for key, value := range metadata {
+		if value != "" {
+			message.Metadata[key] = value
+		}
+	}
 
 	return execution.NewRequest(agent.ExecutorName, message)
 }

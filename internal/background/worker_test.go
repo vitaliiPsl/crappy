@@ -32,7 +32,7 @@ func TestWorkerDispatchesCompletionsAndCancelsDispatchOnShutdown(t *testing.T) {
 		}
 	})
 
-	record, err := manager.Start(ctx, "session", "bash", time.Minute, func(context.Context) (kit.ToolOutput, error) {
+	record, err := manager.Start(ctx, jobRequest("session", time.Minute), func(context.Context) (kit.ToolOutput, error) {
 		return kit.NewToolOutput(kit.NewTextContent("done")), nil
 	})
 	if err != nil {

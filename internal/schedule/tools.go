@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
@@ -18,19 +17,18 @@ type idInput struct {
 	ID string `json:"id" jsonschema:"Schedule ID"`
 }
 
-func NewTools(manager *Manager, sessionID string) []kit.Tool {
+func NewTools(manager *Manager, sessionID, executionID string) []kit.Tool {
 	return []kit.Tool{
 		tool.MustNew("schedule_create", "Schedule an instruction to run later in this conversation, once at a timestamp or repeatedly on a cron expression.",
 			func(run *kit.RunContext, input createInput) (Record, error) {
-				if input.Cron == "" {
-					return manager.Create(run.Context, sessionID, input.Instruction, input.At)
-				}
-
-				if !input.At.IsZero() {
-					return Record{}, fmt.Errorf("%w: pass either at or cron, not both", ErrInvalid)
-				}
-
-				return manager.CreateRecurring(run.Context, sessionID, input.Instruction, input.Cron)
+				return manager.Create(run.Context, CreateRequest{
+					SessionID:         sessionID,
+					CreatedBy:         CreatedByAgent,
+					SourceExecutionID: executionID,
+					Instruction:       input.Instruction,
+					At:                input.At,
+					Cron:              input.Cron,
+				})
 			}),
 		tool.MustNew("schedule_list", "List this conversation's schedules.",
 			func(run *kit.RunContext, _ struct{}) ([]Record, error) {

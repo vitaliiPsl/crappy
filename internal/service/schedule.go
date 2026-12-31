@@ -22,7 +22,12 @@ func (s *Schedules) Create(ctx context.Context, sessionID, instruction string, a
 		return schedule.Record{}, err
 	}
 
-	return s.manager.Create(ctx, sessionID, instruction, at)
+	return s.manager.Create(ctx, schedule.CreateRequest{
+		SessionID:   sessionID,
+		CreatedBy:   schedule.CreatedByUser,
+		Instruction: instruction,
+		At:          at,
+	})
 }
 
 func (s *Schedules) Get(ctx context.Context, sessionID, id string) (schedule.Record, error) {

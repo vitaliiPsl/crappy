@@ -9,9 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/robfig/cron/v3"
-
 	"github.com/vitaliipsl/crappy/harness/session/state"
 )
 
@@ -38,33 +35,14 @@ func NewManager(ctx context.Context, store Store) (*Manager, error) {
 	return manager, nil
 }
 
-func (m *Manager) Create(ctx context.Context, sessionID, instruction string, at time.Time) (Record, error) {
-	if sessionID == "" || strings.TrimSpace(instruction) == "" || at.IsZero() {
-		return Record{}, fmt.Errorf("%w: session, instruction, and time are required", ErrInvalid)
-	}
-
-	return m.create(ctx, Record{SessionID: sessionID, Instruction: instruction, At: at.UTC()})
-}
-
-func (m *Manager) CreateRecurring(ctx context.Context, sessionID, instruction, spec string) (Record, error) {
-	if sessionID == "" || strings.TrimSpace(instruction) == "" || strings.TrimSpace(spec) == "" {
-		return Record{}, fmt.Errorf("%w: session, instruction, and cron are required", ErrInvalid)
-	}
-
-	at, err := nextOccurrence(spec, time.Now())
+func (m *Manager) Create(ctx context.Context, request CreateRequest) (Record, error) {
+	record, err := newRecord(request)
 	if err != nil {
 		return Record{}, err
 	}
 
-	return m.create(ctx, Record{SessionID: sessionID, Instruction: instruction, At: at, Cron: spec})
-}
-
-func (m *Manager) create(ctx context.Context, record Record) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	record.ID = uuid.NewString()
-	record.State = Scheduled
 
 	if err := m.save(ctx, record); err != nil {
 		return Record{}, err
@@ -153,7 +131,7 @@ func (m *Manager) dispatch(ctx context.Context, id string, now time.Time, dispat
 		return err
 	}
 
-	record.ExecutionID = executionID
+	record.LastExecutionID = executionID
 	if record.Cron == "" {
 		return m.finish(ctx, record, Dispatched)
 	}
@@ -217,22 +195,6 @@ func (m *Manager) save(ctx context.Context, record Record) error {
 	m.records[record.ID] = record
 
 	return nil
-}
-
-func nextOccurrence(spec string, after time.Time) (time.Time, error) {
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-
-	schedule, err := parser.Parse(spec)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: cron %q: %w", ErrInvalid, spec, err)
-	}
-
-	next := schedule.Next(after.Local())
-	if next.IsZero() {
-		return time.Time{}, fmt.Errorf("%w: cron %q has no upcoming occurrence", ErrInvalid, spec)
-	}
-
-	return next.UTC(), nil
 }
 
 func (m *Manager) list(sessionID string) []Record {

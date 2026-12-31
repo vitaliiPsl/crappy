@@ -20,7 +20,8 @@ func TestWorkerShutdownCancelsAndWaitsForDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := manager.Create(ctx, "session", "work", time.Now()); err != nil {
+	request := CreateRequest{SessionID: "session", CreatedBy: CreatedByUser, Instruction: "work", At: time.Now()}
+	if _, err := manager.Create(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 
