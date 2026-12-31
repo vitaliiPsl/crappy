@@ -219,6 +219,115 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 	}
 }
 
+func TestRuntimeReviewsToolCallsWithConfiguredModel(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	directory := t.TempDir()
+
+	var calls, reviews atomic.Int32
+
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+
+		output := "[]"
+		if calls.Add(1) == 1 {
+			output = `[{"type":"function_call","id":"call","call_id":"write","name":"bash","arguments":"{\"command\":\"printf ok > result.txt\",\"description\":\"agent claim\"}"}]`
+		}
+
+		_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":%s}}\n\n", output)
+	}))
+	defer agent.Close()
+
+	reviewer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reviews.Add(1)
+
+		var body struct {
+			Model        string            `json:"model"`
+			Instructions string            `json:"instructions"`
+			Input        json.RawMessage   `json:"input"`
+			Tools        []json.RawMessage `json:"tools"`
+			Text         struct {
+				Format struct {
+					Type string `json:"type"`
+				} `json:"format"`
+			} `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		if body.Model != "judge" || body.Instructions == "" || len(body.Tools) != 0 || body.Text.Format.Type != "json_schema" {
+			t.Errorf("review request = %+v", body)
+		}
+
+		for _, want := range []string{"Save ok in result.txt", "printf ok", directory} {
+			if !strings.Contains(string(body.Input), want) {
+				t.Errorf("missing %q in review: %s", want, body.Input)
+			}
+		}
+
+		if bytes.Contains(body.Input, []byte("agent claim")) {
+			t.Errorf("agent description entered review: %s", body.Input)
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"{\"decision\":\"allow\"}"}`)
+		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(w, `data: {"type":"response.completed","response":{"status":"completed","output":[]}}`)
+		_, _ = fmt.Fprintln(w)
+	}))
+	defer reviewer.Close()
+
+	config := authorization.DefaultConfig()
+	config.Reviewer = &authorization.ReviewerConfig{ProviderID: "review", ModelID: "judge"}
+
+	runtime, err := Open(ctx, settings.Settings{
+		ConfigPath:    runtimeConfig(t),
+		SessionsPath:  t.TempDir(),
+		Scheduling:    schedule.DefaultConfig(),
+		Memory:        memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
+		Tools:         tools.DefaultConfig(),
+		MCP:           mcp.DefaultConfig(),
+		Authorization: config,
+		Providers: []model.Provider{
+			{ID: "test", API: "openai", APIKey: "test", BaseURL: agent.URL},
+			{ID: "review", API: "openai", APIKey: "test", BaseURL: reviewer.URL},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = runtime.Shutdown(context.Background()) }()
+
+	app := runtime.Services()
+
+	session, err := app.Sessions.Create(ctx, service.CreateSessionRequest{Directory: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, err := app.Sessions.Execute(ctx, session.ID, kit.NewTextContent("Save ok in result.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if status, err := app.Executions.Wait(ctx, session.ID, id); err != nil || status != execution.Completed {
+		t.Fatalf("execution = %s, %v", status, err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(directory, "result.txt"))
+	if err != nil || string(data) != "ok" || calls.Load() != 2 || reviews.Load() != 1 {
+		t.Fatalf("result = %q, %v; agent calls = %d, reviews = %d", data, err, calls.Load(), reviews.Load())
+	}
+}
+
 func TestRuntimeOnlyNotifiesForExplicitUpdates(t *testing.T) {
 	t.Parallel()
 
@@ -826,13 +935,15 @@ func newInteractionSession(ctx context.Context, t *testing.T, modelURL string, t
 	return app, session.ID
 }
 
-func allowTools(names ...string) authorization.Policy {
-	policy := authorization.Policy{Tools: make(map[string]authorization.Decision)}
+func allowTools(names ...string) authorization.Config {
+	config := authorization.DefaultConfig()
+	config.Tools = make(map[string]authorization.Decision)
+
 	for _, name := range names {
-		policy.Tools[name] = authorization.Allow
+		config.Tools[name] = authorization.Allow
 	}
 
-	return policy
+	return config
 }
 
 func runtimeConfig(t *testing.T) string {

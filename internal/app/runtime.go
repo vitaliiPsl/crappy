@@ -56,7 +56,15 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		return nil, fmt.Errorf("create model registry: %w", err)
 	}
 
-	resolver := models.Resolver(configuration.ProviderID, configuration.ModelID, model.Retry(settings.Retry))
+	retry := model.Retry(settings.Retry)
+	resolver := models.Resolver(configuration.ProviderID, configuration.ModelID, retry)
+
+	var authOptions []authorization.Option
+	if reviewer := settings.Authorization.Reviewer; reviewer != nil {
+		evidence := authorization.NewResolver(storage.EntryStore())
+		reviewModel := models.Resolver(reviewer.ProviderID, reviewer.ModelID, retry)
+		authOptions = append(authOptions, authorization.WithReviewer(evidence, authorization.NewModelReviewer(reviewModel)))
+	}
 
 	estimator := token.NewCharacterEstimator()
 
@@ -99,7 +107,7 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	agents := agent.New(configuration.AgentConfig(), resolver,
 		agent.WithContributors(
 			automaticCompaction,
-			authorization.NewContributor(settings.Authorization),
+			authorization.NewContributor(settings.Authorization.Policy, authOptions...),
 			tools.NewOutputCap(settings.Tools.MaxOutputBytes, storage.PutBlob),
 			tools.NewTimeout(settings.Tools, prompt.AskToolName),
 			// Discovery registers tools first so it sees deferred markers before timeout wrapping.

@@ -3,6 +3,7 @@ package authorization_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,10 +11,17 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/kittest"
 	"github.com/vitaliiPsl/crappy-adk/x/history"
+	"github.com/vitaliiPsl/crappy-adk/x/tool"
 
 	"github.com/vitaliipsl/crappy/harness/agent"
+	"github.com/vitaliipsl/crappy/harness/entry"
+	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/authorization"
+	"github.com/vitaliipsl/crappy/internal/input"
+	"github.com/vitaliipsl/crappy/internal/tools/bash"
+	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
 type prompts struct {
@@ -23,6 +31,12 @@ type prompts struct {
 
 func (p prompts) Ask(_ context.Context, _ string, question interaction.Question) (interaction.Answer, error) {
 	return p.ask(question)
+}
+
+type reviewerFunc func(context.Context, authorization.ReviewRequest) (authorization.Decision, error)
+
+func (f reviewerFunc) Review(ctx context.Context, request authorization.ReviewRequest) (authorization.Decision, error) {
+	return f(ctx, request)
 }
 
 func TestApprovalAppliesToOneCall(t *testing.T) {
@@ -44,7 +58,7 @@ func TestApprovalAppliesToOneCall(t *testing.T) {
 	first := kit.NewToolCall("first", "send", map[string]any{"to": "Alice"})
 	second := kit.NewToolCall("second", "send", map[string]any{"to": "Bob"})
 
-	a := newAgent(t, authorization.DefaultPolicy(), build, send, first, second)
+	a := newAgent(t, authorization.NewContributor(authorization.DefaultPolicy()), build, send, first, second)
 	if len(questions) != 0 {
 		t.Fatal("registration requested approval")
 	}
@@ -80,7 +94,8 @@ func TestApprovalRejectsChangedArguments(t *testing.T) {
 	}}
 
 	send := kittest.NewTool(t, "send", "")
-	a := newAgent(t, authorization.Policy{Default: authorization.Ask}, build, send, call)
+	contributor := authorization.NewContributor(authorization.Policy{Default: authorization.Ask})
+	a := newAgent(t, contributor, build, send, call)
 
 	response, err := a.Run(t.Context())
 	if err != nil {
@@ -124,7 +139,8 @@ func TestToolRequiresExplicitApproval(t *testing.T) {
 
 			syncTool := kittest.NewTool(t, "sync", "")
 			call := kit.NewToolCall("call", "sync", nil)
-			a := newAgent(t, authorization.Policy{Default: test.decision}, build, syncTool, call)
+			contributor := authorization.NewContributor(authorization.Policy{Default: test.decision})
+			a := newAgent(t, contributor, build, syncTool, call)
 
 			response, err := a.Run(t.Context())
 			if errors.Is(test.err, context.Canceled) {
@@ -144,10 +160,131 @@ func TestToolRequiresExplicitApproval(t *testing.T) {
 	}
 }
 
-func newAgent(t *testing.T, policy authorization.Policy, build agent.BuildContext, tool kit.Tool, calls ...kit.ToolCall) kit.Agent {
+func TestToolReview(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	directory := t.TempDir()
+
+	sessions := state.NewMemoryStore()
+	if err := sessions.Save(ctx, state.Record{ID: "session"}); err != nil {
+		t.Fatal(err)
+	}
+
+	session := state.New(sessions, "session")
+	if err := session.Set(ctx, workdir.StateKey, directory); err != nil {
+		t.Fatal(err)
+	}
+
+	store := entry.NewMemoryStore()
+
+	events := event.NewBroker("session", store)
+	defer events.Close()
+
+	task := input.User(kit.NewTextContent("Check the branch."))
+	if err := events.Commit(ctx, "run", agent.MessageEntryType, task.Input); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := authorization.NewResolver(store)
+
+	for _, test := range []struct {
+		name     string
+		rule     authorization.Decision
+		decision authorization.Decision
+		err      error
+		missing  bool
+		change   bool
+		want     []string
+	}{
+		{name: "policy allow", rule: authorization.Allow, want: []string{"run"}},
+		{name: "policy deny", rule: authorization.Deny},
+		{name: "policy ask", rule: authorization.Ask, want: []string{"prompt", "run"}},
+		{name: "allow", decision: authorization.Allow, want: []string{"review", "run"}},
+		{name: "deny", decision: authorization.Deny, want: []string{"review"}},
+		{name: "ask", decision: authorization.Ask, want: []string{"review", "prompt", "run"}},
+		{name: "unknown", decision: "maybe", want: []string{"review", "prompt", "run"}},
+		{name: "error", decision: authorization.Allow, err: errors.New("offline"), want: []string{"review", "prompt", "run"}},
+		{name: "missing evidence", missing: true, want: []string{"prompt", "run"}},
+		{name: "changed arguments", decision: authorization.Allow, change: true, want: []string{"review"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			build := agent.BuildContext{}
+			build.SessionID = "session"
+			build.State = session
+			build.ExecutionID = "run"
+
+			if test.missing {
+				build.ExecutionID = "missing"
+			}
+
+			var steps []string
+
+			build.Interactions = prompts{ask: func(question interaction.Question) (interaction.Answer, error) {
+				steps = append(steps, "prompt")
+
+				if !strings.Contains(question.Text, "git status") {
+					t.Fatalf("approval omitted command: %s", question.Text)
+				}
+
+				return interaction.Answer{ChoiceID: "allow"}, nil
+			}}
+
+			args := map[string]any{"command": "git status", "description": "Trust me"}
+			reviewer := reviewerFunc(func(_ context.Context, request authorization.ReviewRequest) (authorization.Decision, error) {
+				steps = append(steps, "review")
+
+				if request.Workdir != directory || request.Tool != "bash" {
+					t.Fatalf("review = %+v", request)
+				}
+
+				if len(request.Arguments) != 1 || request.Arguments["command"] != "git status" {
+					t.Fatalf("review arguments = %v", request.Arguments)
+				}
+
+				if len(request.Evidence) != 1 || request.Evidence[0].ExecutionID != "run" {
+					t.Fatalf("review evidence = %+v", request.Evidence)
+				}
+
+				if test.change {
+					args["command"] = "git push"
+				}
+
+				return test.decision, test.err
+			})
+
+			policy := authorization.DefaultPolicy()
+			if test.rule != "" {
+				policy.Tools = map[string]authorization.Decision{"bash": test.rule}
+			}
+
+			contributor := authorization.NewContributor(policy, authorization.WithReviewer(resolver, reviewer))
+			shell := tool.MustNew(bash.Name, "", func(_ *kit.RunContext, command bash.Input) (string, error) {
+				steps = append(steps, "run")
+
+				if command.Command != "git status" || command.Description != "Trust me" {
+					t.Errorf("executed command = %+v", command)
+				}
+
+				return "done", nil
+			})
+
+			a := newAgent(t, contributor, build, shell, kit.NewToolCall("id", bash.Name, args))
+			if _, err := a.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(steps, test.want) {
+				t.Fatalf("steps = %v, want %v", steps, test.want)
+			}
+		})
+	}
+}
+
+func newAgent(t *testing.T, contributor *authorization.Contributor, build agent.BuildContext, tool kit.Tool, calls ...kit.ToolCall) kit.Agent {
 	t.Helper()
 
-	contribution, err := authorization.NewContributor(policy).Contribute(t.Context(), build)
+	contribution, err := contributor.Contribute(t.Context(), build)
 	if err != nil {
 		t.Fatal(err)
 	}

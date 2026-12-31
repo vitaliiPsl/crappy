@@ -73,6 +73,10 @@ func TestLoadFileSeedsDefaults(t *testing.T) {
 		t.Fatalf("seeded settings = %q, want tool timeout", data)
 	}
 
+	if loaded.Authorization.Reviewer != nil {
+		t.Fatal("model review enabled by default")
+	}
+
 	if loaded.Authorization.Default != authorization.Review || !strings.Contains(string(data), "default: review") {
 		t.Fatalf("seeded settings = %q, want authorization default review", data)
 	}
@@ -193,11 +197,22 @@ func TestLoadFileAuthorization(t *testing.T) {
 		"{mcp__work__list-issues: allow, bash: deny}",
 	} {
 		path := filepath.Join(t.TempDir(), "settings.yaml")
-		writeSettings(t, path, "authorization:\n  default: ask\n  tools: "+rules+"\n")
+		writeSettings(t, path, `
+authorization:
+  default: ask
+  reviewer:
+    provider_id: openai
+    model_id: judge
+  tools: `+rules)
 
 		loaded, err := LoadFile(path)
 		if err != nil {
 			t.Fatal(err)
+		}
+
+		reviewer := loaded.Authorization.Reviewer
+		if reviewer == nil || reviewer.ProviderID != "openai" || reviewer.ModelID != "judge" {
+			t.Fatalf("reviewer = %+v", reviewer)
 		}
 
 		for name, decision := range want {
@@ -223,6 +238,8 @@ func TestLoadFileRejectsInvalidSettings(t *testing.T) {
 		"tools: {max_output_bytes: 0}",
 		"tools: {max_output_bytes: 1023}",
 
+		"authorization: {reviewer: {provider_id: openai}}",
+		"authorization: {reviewer: {model_id: judge}}",
 		"authorization: {default: allow}",
 		"authorization: {default: unknown}",
 		"authorization: {tools: {bash: unknown}}",

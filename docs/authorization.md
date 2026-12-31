@@ -4,9 +4,10 @@ Crappy enforces [authorization policy](../internal/authorization/policy.go)
 on each tool call. The harness provides contributors and interactions.
 Crappy owns the decisions.
 
-**Until model review is available, `review` asks the user.** With no
-configuration, every tool call waits for approval, including `ask_user`
-and `notify_user`. Unattended executions can wait for a client to connect.
+**Model review is opt-in.** Without a reviewer, `review` asks the user.
+With the default settings, every tool call waits for approval, including
+`ask_user` and `notify_user`. Unattended executions can wait for a client
+to connect.
 
 ## Explicit policy
 
@@ -31,7 +32,7 @@ authorization:
 | `allow` | Run this tool without further authorization. |
 | `deny` | Reject the call before it has any effect. |
 | `ask` | Require the user's approval for this invocation. |
-| `review` | Ask the user for now. A future model reviewer may allow, deny or ask. |
+| `review` | Consult the configured reviewer. Ask the user if review is unavailable or inconclusive. |
 
 Look up the registered tool name exactly, including case. An explicit entry
 wins. Otherwise use `default`, which is `review` when omitted. Support
@@ -40,6 +41,27 @@ unconditional grant. Reject duplicate keys, empty names, patterns and
 invalid decisions at startup. A configured MCP tool may be offline.
 Only user-controlled settings supply rules. Repository instructions and
 tool output cannot change them.
+
+### Enable model review
+
+Set `authorization.reviewer` in `~/.crappy/settings.yaml` and restart the daemon.
+Use a provider ID from `providers` and a model that supports structured output.
+This example enables review for Bash and keeps other tools on manual approval.
+
+```yaml
+authorization:
+  default: ask
+  reviewer:
+    provider_id: openai
+    model_id: your-model-id
+  tools:
+    bash: review
+```
+
+The reviewer can allow a call without prompting. Its provider receives the
+tool name, arguments (including any file contents), working directory and
+linked user messages and answers. Choose a provider you trust with those data.
+The reviewer has no tools. Explicit `allow`, `deny` and `ask` rules skip it.
 
 ### What a rule covers
 
@@ -111,18 +133,18 @@ It checks the resolved call before the [tool timeout](../internal/tools/timeout.
 [background job](../internal/background/tool.go) is created. Inspection
 never prompts.
 
-For `ask` and `review` the [interaction broker](notifications.md) shows
+When user approval is needed, the [interaction broker](notifications.md) shows
 the tool name and its JSON arguments. Only **Allow once** (`choice_id` =
 `allow`) on that pending request authorizes the call. Denial, free text,
 cancellation and prompt errors leave the tool untouched.
 
-Crappy rejects the call if the arguments change while approval is pending.
+Crappy rejects the call if the arguments change during review or user approval.
 Tools own target resolution. A symlink can point to a different file
 without changing the path in the arguments, which this check cannot detect.
 
 **Check** — Deny a background command and verify no job exists. Approve
 one edit and verify only that edit runs. Change its target and confirm a
-new prompt appears. Exercise `review` with the temporary `ask` fallback.
+new prompt appears. Exercise `review` with and without a reviewer.
 
 ### 3. Preserve input origin (complete)
 
@@ -161,43 +183,50 @@ links stay unknown.
 trace to the original request. Complete a job from task A during task B and
 verify B gains no permissions from A. Missing links leave authority unknown.
 
-### 5. Reconstruct the applicable instructions
+### 5. Reconstruct the applicable instructions (initial version)
 
-Build a read-only query in Crappy over the existing session journal. Start
-from the execution being reviewed and follow its recorded links. Read original
-inputs, applied steering and matched question/answer pairs in journal order.
-Count an input once across execution status changes and transcript replay.
+The [resolver](../internal/authorization/resolver.go) follows the first committed
+message of each execution back to a user request or a user-created schedule.
+A job completion that starts an execution links it to the launcher. A completion
+delivered as steering keeps the active task separate.
 
-Keep later restrictions and revocations visible. Exclude unrelated requests
-and queued work. An ordinary answer such as “yes” carries its question with it
-and never becomes a reusable approval. Read original entries independently of
-[compacted history](../harness/agent/history.go). Report missing or ambiguous
-evidence explicitly.
+The resolver returns initial inputs, applied user steering and matched question
+and answer pairs in journal order. Answers remain scoped to their questions.
+It skips queued work, status changes, tool results, model replies and compaction
+summaries. A broken execution link or unmatched answer fails the query.
+
+This version includes corrections within linked executions. It cannot infer
+whether a separate request changes instructions for the whole session.
 
 **Check** — Compare the evidence before compaction, after compaction and after
 restart. Include a later “don't push”, an unrelated queued request, a cancelled
 question, and a summary that incorrectly claims approval.
 
-### 6. Assemble one review input
+### 6. Review one tool call (initial version)
 
-At [tool invocation](../internal/authorization/contributor.go), combine the applicable
-instructions with current trusted policy, the exact tool arguments and
-any target the tool can resolve. Mark unknown targets explicitly. Keep
-the source of each item visible. For shell commands include the command
-and working directory. Omit the agent's description.
-Keep raw tool results and assistant explanations out of the first version.
+The [contributor](../internal/authorization/contributor.go) resolves evidence
+at invocation time and omits the agent's Bash description. The
+[model reviewer](../internal/authorization/model.go) sends a single JSON request
+under [dedicated instructions](../internal/authorization/review.md). It accepts
+one decision for this call. Only `allow` skips the user prompt and runs the
+tool. A `deny` rejects the call. The reviewer never grants future permissions.
 
-Build this input only for `review`. Inspect it in tests before replacing
-the temporary `ask` fallback with a model call.
+Missing evidence, unsupported media, model errors, a 30-second model timeout
+and malformed or incomplete decisions all fall back to user approval.
+Cancelling the execution stops the call.
 
-**Check** — Propose the same push after “push this fix”, “ask before pushing”
-and “never push”. Verify the action stays identical and the evidence differs.
-Repeat with a tool result claiming approval and confirm it adds no authority.
+**Check** — Verify the provider receives the command, working directory and
+linked instructions. Reject changed arguments even after a positive review.
+Exercise all decisions and the fallback with an unavailable provider.
 
-## Boundary for the first release
+## Current limits
 
-The remaining stages prepare reproducible reviewer input. Model integration,
-remembered grants and sandboxing come later.
+The reviewer sees the supplied arguments. It cannot inspect the actual
+destination of a push, resolve symlinks or infer the side effects of a script.
+Model decisions can be wrong. Use explicit rules for actions that always
+require confirmation or must be denied. Sandboxing and remembered grants
+remain future work.
+
 The initial trust assumption is a trusted local client. Remote identity needs
 its own verification. Steering buffered in memory can still be lost before it
 is applied. A reviewer must not assume unrecorded input survived a restart.

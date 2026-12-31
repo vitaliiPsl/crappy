@@ -29,7 +29,7 @@ type Settings struct {
 	Retry     retry.Config     `yaml:"retry"`
 
 	Tools         tools.Config         `yaml:"tools"`
-	Authorization authorization.Policy `yaml:"authorization"`
+	Authorization authorization.Config `yaml:"authorization"`
 
 	MCP        mcp.Config      `yaml:"mcp"`
 	Memory     memory.Config   `yaml:"memory"`
@@ -48,7 +48,7 @@ func defaults() Settings {
 		Retry:     retry.DefaultConfig(),
 
 		Tools:         tools.DefaultConfig(),
-		Authorization: authorization.DefaultPolicy(),
+		Authorization: authorization.DefaultConfig(),
 
 		MCP:        mcp.DefaultConfig(),
 		Memory:     memory.DefaultConfig(),

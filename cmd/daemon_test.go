@@ -250,10 +250,12 @@ func newServeFixture(ctx context.Context, t *testing.T, handler http.Handler) (s
 		Memory:       memory.Config{Path: filepath.Join(root, "memory.json")},
 		Tools:        tools.DefaultConfig(),
 		Providers:    []model.Provider{{ID: "test", API: "openai", APIKey: "test", BaseURL: server.URL}},
-		Authorization: authorization.Policy{Tools: map[string]authorization.Decision{
-			"schedule_create": authorization.Allow,
-			"bash":            authorization.Allow,
-		}},
+		Authorization: authorization.Config{
+			Policy: authorization.Policy{Tools: map[string]authorization.Decision{
+				"schedule_create": authorization.Allow,
+				"bash":            authorization.Allow,
+			}},
+		},
 	}
 	directory := daemonDirectory(filepath.Join(root, "settings.yaml"))
 	serverContext, stop := context.WithCancel(context.Background())
