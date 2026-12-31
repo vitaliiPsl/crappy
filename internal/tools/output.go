@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	adkagent "github.com/vitaliiPsl/crappy-adk/agent"
 	"github.com/vitaliiPsl/crappy-adk/kit"
-	"github.com/vitaliiPsl/crappy-adk/x/tool"
 
 	"github.com/vitaliipsl/crappy/harness/agent"
 )
@@ -19,103 +20,68 @@ const (
 		"[full output: %s; use read_file with start/end to inspect]"
 )
 
-// OutputCap stores oversized text and returns a bounded preview of each text content or error.
-func OutputCap(config Config, putBlob func(context.Context, string, []byte) (string, error)) agent.ToolMiddleware {
-	return func(build agent.BuildContext, underlying kit.Tool) (kit.Tool, error) {
-		capper := outputCap{
-			limit:     config.MaxOutputBytes,
-			putBlob:   putBlob,
-			sessionID: build.SessionID,
+type OutputCap struct {
+	limit   int
+	putBlob func(context.Context, string, []byte) (string, error)
+}
+
+func NewOutputCap(limit int, putBlob func(context.Context, string, []byte) (string, error)) *OutputCap {
+	return &OutputCap{limit: limit, putBlob: putBlob}
+}
+
+func (c *OutputCap) Contribute(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
+	return agent.Contribution{
+		Options: []adkagent.Option{adkagent.WithOnToolResult(c.OnToolResult(build.SessionID))},
+	}, nil
+}
+
+func (c *OutputCap) OnToolResult(sessionID string) kit.OnToolResult {
+	return func(run *kit.RunContext, result kit.ToolResult) (kit.ToolResult, error) {
+		if run.Err() != nil {
+			return result, nil
 		}
 
-		return tool.Wrap(underlying, nil, func(run *kit.RunContext, call kit.ToolCall, next tool.Next) (kit.ToolOutput, error) {
-			output, toolErr := next(run, call)
-			if run.Err() != nil {
-				return output, toolErr
+		contents := result.Output.Content
+		changed := false
+
+		for index, content := range contents {
+			if content.Type != kit.ContentTypeText || content.Text == nil || len(content.Text.Text) <= c.limit {
+				continue
 			}
 
-			capped, err := capper.capOutput(run.Context, output)
+			capped, err := c.cap(run.Context, sessionID, content.Text.Text)
 			if err != nil {
-				return kit.ToolOutput{}, &outputError{
-					message: fmt.Sprintf("cap tool output: %v", err),
-					cause:   errors.Join(err, toolErr),
-				}
+				return kit.ToolResult{}, fmt.Errorf("cap tool output: %w", err)
 			}
 
-			return capped, capper.capError(run.Context, toolErr)
-		})
+			if !changed {
+				result.Output.Content = slices.Clone(contents)
+				changed = true
+			}
+
+			result.Output.Content[index] = kit.NewTextContent(capped)
+		}
+
+		if len(result.Error) > c.limit {
+			capped, err := c.cap(run.Context, sessionID, result.Error)
+			if err != nil {
+				return kit.ToolResult{}, fmt.Errorf("cap tool error: %w", err)
+			}
+
+			result.Error = capped
+		}
+
+		return result, nil
 	}
 }
 
-type outputCap struct {
-	limit     int
-	putBlob   func(context.Context, string, []byte) (string, error)
-	sessionID string
-}
-
-func (c outputCap) capOutput(ctx context.Context, output kit.ToolOutput) (kit.ToolOutput, error) {
-	contents := output.Content
-	changed := false
-
-	for index, content := range contents {
-		if content.Type != kit.ContentTypeText || content.Text == nil || len(content.Text.Text) <= c.limit {
-			continue
-		}
-
-		capped, err := c.cap(ctx, content.Text.Text)
-		if err != nil {
-			return kit.ToolOutput{}, err
-		}
-
-		if !changed {
-			contents = append([]kit.Content(nil), contents...)
-			changed = true
-		}
-
-		contents[index] = kit.NewTextContent(capped)
-	}
-
-	output.Content = contents
-
-	return output, nil
-}
-
-func (c outputCap) capError(ctx context.Context, toolErr error) error {
-	if toolErr == nil || len(toolErr.Error()) <= c.limit {
-		return toolErr
-	}
-
-	capped, err := c.cap(ctx, toolErr.Error())
-	if err != nil {
-		return &outputError{
-			message: fmt.Sprintf("cap tool error: %v", err),
-			cause:   errors.Join(toolErr, err),
-		}
-	}
-
-	return &outputError{message: capped, cause: toolErr}
-}
-
-func (c outputCap) cap(ctx context.Context, value string) (string, error) {
-	path, err := c.putBlob(ctx, c.sessionID, []byte(value))
+func (c *OutputCap) cap(ctx context.Context, sessionID, value string) (string, error) {
+	path, err := c.putBlob(ctx, sessionID, []byte(value))
 	if err != nil {
 		return "", fmt.Errorf("store full output: %w", err)
 	}
 
 	return cappedPreview(value, path, c.limit)
-}
-
-type outputError struct {
-	message string
-	cause   error
-}
-
-func (e *outputError) Error() string {
-	return e.message
-}
-
-func (e *outputError) Unwrap() error {
-	return e.cause
 }
 
 func cappedPreview(value, path string, limit int) (string, error) {

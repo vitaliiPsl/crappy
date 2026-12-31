@@ -5,17 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
+
+	"github.com/vitaliipsl/crappy/internal/tools"
 )
-
-var toolNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-
-const ToolPrefix = "mcp__"
 
 type Tool struct {
 	remoteName string
@@ -24,8 +21,8 @@ type Tool struct {
 }
 
 func NewTool(server string, session *mcpsdk.ClientSession, definition *mcpsdk.Tool) (*Tool, error) {
-	name := ToolPrefix + server + "__" + definition.Name
-	if len(name) > 64 || !toolNamePattern.MatchString(name) {
+	name := "mcp__" + server + "__" + definition.Name
+	if !tools.ValidName(name) {
 		return nil, fmt.Errorf("MCP tool name %q must contain only letters, digits, underscores, or hyphens and fit in 64 characters", name)
 	}
 

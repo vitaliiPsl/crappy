@@ -10,9 +10,9 @@ const (
 )
 
 type Config struct {
-	Timeout              time.Duration `yaml:"timeout" validate:"gte=1000000000"`
+	Timeout              time.Duration `yaml:"timeout" validate:"gte=1s"`
 	MaxTimeout           time.Duration `yaml:"max_timeout" validate:"gtefield=Timeout"`
-	MaxBackgroundTimeout time.Duration `yaml:"max_background_timeout" validate:"gte=1000000000"`
+	MaxBackgroundTimeout time.Duration `yaml:"max_background_timeout" validate:"gte=1s"`
 	MaxOutputBytes       int           `yaml:"max_output_bytes" validate:"gte=1024"`
 }
 

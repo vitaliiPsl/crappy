@@ -21,6 +21,7 @@ import (
 	"github.com/vitaliipsl/crappy/harness/discovery"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/background"
 	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/mcp"
@@ -131,7 +132,8 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 	runtime, err := Open(ctx, settings.Settings{
 		ConfigPath: runtimeConfig(t), SessionsPath: t.TempDir(), Scheduling: schedule.DefaultConfig(),
 		Memory: memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")}, Tools: tools.DefaultConfig(), MCP: config,
-		Providers: []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: modelServer.URL}},
+		Authorization: allowTools(discovery.SearchToolName),
+		Providers:     []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: modelServer.URL}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -178,9 +180,34 @@ func TestRuntimeUsesMCPToolsAndClosesConnections(t *testing.T) {
 		t.Fatalf("context inspection executed work: tools=%d, model=%d", toolCalls.Load(), modelCalls.Load())
 	}
 
+	connection, err := app.Clients.Connect(clients.AllSessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+
 	id, err := app.Sessions.Execute(ctx, opened.ID, kit.NewTextContent("Find the latest work record"))
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	select {
+	case message := <-connection.Events():
+		var request interaction.Request
+		if err := json.Unmarshal(message.Payload, &request); err != nil {
+			t.Fatal(err)
+		}
+
+		if request.ExecutionID != id || toolCalls.Load() != 0 || !strings.Contains(request.Question.Text, "mcp__work__search") ||
+			!strings.Contains(request.Question.Text, "latest") {
+			t.Fatalf("unexpected approval request %+v, tool calls = %d", request, toolCalls.Load())
+		}
+
+		if err := app.Interactions.Respond(ctx, opened.ID, request.ID, interaction.Answer{ChoiceID: "allow"}); err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 
 	if status, err := app.Executions.Wait(ctx, opened.ID, id); err != nil || status != execution.Completed || toolCalls.Load() != 1 || modelCalls.Load() != 3 {
@@ -539,12 +566,13 @@ func TestRuntimeSearchesSavedMemoriesAfterRestart(t *testing.T) {
 	defer server.Close()
 
 	settings := settings.Settings{
-		ConfigPath:   runtimeConfig(t),
-		SessionsPath: t.TempDir(),
-		Scheduling:   schedule.DefaultConfig(),
-		MCP:          mcp.DefaultConfig(),
-		Memory:       memory.Config{Path: path},
-		Tools:        tools.DefaultConfig(),
+		Authorization: allowTools("memory_search"),
+		ConfigPath:    runtimeConfig(t),
+		SessionsPath:  t.TempDir(),
+		Scheduling:    schedule.DefaultConfig(),
+		MCP:           mcp.DefaultConfig(),
+		Memory:        memory.Config{Path: path},
+		Tools:         tools.DefaultConfig(),
 		Providers: []model.Provider{
 			{
 				ID:      "test",
@@ -683,11 +711,12 @@ func TestRuntimeBackgroundJobContinuesAfterExecutionAndCapsRetrievedOutput(t *te
 	defer server.Close()
 
 	runtime, err := Open(ctx, settings.Settings{
-		ConfigPath:   runtimeConfig(t),
-		SessionsPath: t.TempDir(),
-		Scheduling:   schedule.DefaultConfig(),
-		MCP:          mcp.DefaultConfig(),
-		Memory:       memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
+		ConfigPath:    runtimeConfig(t),
+		SessionsPath:  t.TempDir(),
+		Scheduling:    schedule.DefaultConfig(),
+		MCP:           mcp.DefaultConfig(),
+		Memory:        memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
+		Authorization: allowTools("bash", "job_get"),
 		Tools: tools.Config{
 			Timeout:              time.Second,
 			MaxTimeout:           2 * time.Second,
@@ -763,13 +792,14 @@ func newInteractionSession(ctx context.Context, t *testing.T, modelURL string, t
 	t.Helper()
 
 	runtime, err := Open(ctx, settings.Settings{
-		ConfigPath:   runtimeConfig(t),
-		SessionsPath: t.TempDir(),
-		Scheduling:   schedule.DefaultConfig(),
-		Memory:       memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
-		Tools:        toolConfig,
-		MCP:          mcp.DefaultConfig(),
-		Providers:    []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: modelURL}},
+		ConfigPath:    runtimeConfig(t),
+		SessionsPath:  t.TempDir(),
+		Scheduling:    schedule.DefaultConfig(),
+		Memory:        memory.Config{Path: filepath.Join(t.TempDir(), "memory.json")},
+		Tools:         toolConfig,
+		Authorization: allowTools(prompt.AskToolName, prompt.NotifyToolName),
+		MCP:           mcp.DefaultConfig(),
+		Providers:     []model.Provider{{ID: "test", API: "openai", APIKey: "test-key", BaseURL: modelURL}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -785,6 +815,15 @@ func newInteractionSession(ctx context.Context, t *testing.T, modelURL string, t
 	}
 
 	return app, session.ID
+}
+
+func allowTools(names ...string) authorization.Policy {
+	policy := authorization.Policy{Tools: make(map[string]authorization.Decision)}
+	for _, name := range names {
+		policy.Tools[name] = authorization.Allow
+	}
+
+	return policy
 }
 
 func runtimeConfig(t *testing.T) string {

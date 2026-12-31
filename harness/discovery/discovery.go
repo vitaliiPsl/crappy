@@ -60,7 +60,7 @@ func (s *ToolSet) Load(names ...string) ([]Match, error) {
 	}
 
 	for _, match := range matches {
-		s.selected[match.Name] = true
+		delete(s.hidden, match.Name)
 	}
 
 	return matches, nil

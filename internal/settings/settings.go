@@ -3,6 +3,7 @@ package settings
 import (
 	"github.com/vitaliiPsl/crappy-adk/x/retry"
 
+	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/client/tui"
 	"github.com/vitaliipsl/crappy/internal/mcp"
 	"github.com/vitaliipsl/crappy/internal/memory"
@@ -20,15 +21,19 @@ const (
 )
 
 type Settings struct {
-	ConfigPath      string           `yaml:"config_path,omitempty" validate:"required"`
-	SessionsPath    string           `yaml:"sessions_path,omitempty" validate:"required"`
-	CredentialsPath string           `yaml:"credentials_path,omitempty" validate:"required"`
-	MCP             mcp.Config       `yaml:"mcp"`
-	Tools           tools.Config     `yaml:"tools"`
-	Retry           retry.Config     `yaml:"retry"`
-	Memory          memory.Config    `yaml:"memory"`
-	Scheduling      schedule.Config  `yaml:"scheduling"`
-	Providers       []model.Provider `yaml:"providers" validate:"min=1,unique=ID,dive"`
+	ConfigPath      string `yaml:"config_path,omitempty" validate:"required"`
+	SessionsPath    string `yaml:"sessions_path,omitempty" validate:"required"`
+	CredentialsPath string `yaml:"credentials_path,omitempty" validate:"required"`
+
+	Providers []model.Provider `yaml:"providers" validate:"min=1,unique=ID,dive"`
+	Retry     retry.Config     `yaml:"retry"`
+
+	Tools         tools.Config         `yaml:"tools"`
+	Authorization authorization.Policy `yaml:"authorization"`
+
+	MCP        mcp.Config      `yaml:"mcp"`
+	Memory     memory.Config   `yaml:"memory"`
+	Scheduling schedule.Config `yaml:"scheduling"`
 
 	TUI tui.Config `yaml:"tui"`
 }
@@ -38,12 +43,16 @@ func defaults() Settings {
 		ConfigPath:      DefaultConfigPath,
 		SessionsPath:    DefaultSessionsPath,
 		CredentialsPath: DefaultCredentialsPath,
-		MCP:             mcp.DefaultConfig(),
-		Tools:           tools.DefaultConfig(),
-		Retry:           retry.DefaultConfig(),
-		Memory:          memory.DefaultConfig(),
-		Scheduling:      schedule.DefaultConfig(),
-		Providers:       model.DefaultProviders(),
+
+		Providers: model.DefaultProviders(),
+		Retry:     retry.DefaultConfig(),
+
+		Tools:         tools.DefaultConfig(),
+		Authorization: authorization.DefaultPolicy(),
+
+		MCP:        mcp.DefaultConfig(),
+		Memory:     memory.DefaultConfig(),
+		Scheduling: schedule.DefaultConfig(),
 
 		TUI: tui.DefaultConfig(),
 	}

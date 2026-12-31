@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
@@ -15,35 +16,31 @@ import (
 
 const timeoutArgument = "timeout_seconds"
 
-func Timeout(config Config) agent.ToolMiddleware {
-	return func(_ agent.BuildContext, underlying kit.Tool) (kit.Tool, error) {
-		arguments := []tool.Argument{{
-			Name:   timeoutArgument,
-			Schema: timeoutSchema(config),
-		}}
-
-		return tool.Wrap(underlying, arguments, func(
-			run *kit.RunContext,
-			call kit.ToolCall,
-			next tool.Next,
-		) (kit.ToolOutput, error) {
-			return executeWithTimeout(run, call, next, config)
-		})
-	}
+type Timeout struct {
+	config Config
+	except []string
 }
 
-func executeWithTimeout(
-	run *kit.RunContext,
-	call kit.ToolCall,
-	next tool.Next,
-	config Config,
-) (kit.ToolOutput, error) {
-	requested, err := parseTimeout(call.Arguments)
-	if err != nil {
-		return kit.ToolOutput{}, err
+func NewTimeout(config Config, except ...string) *Timeout {
+	return &Timeout{config: config, except: except}
+}
+
+func (t *Timeout) Contribute(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
+	return agent.Contribution{ToolSet: &timedTools{ToolSet: build.ToolSet, timeout: t}}, nil
+}
+
+func (t *Timeout) Wrap(underlying kit.Tool) (kit.Tool, error) {
+	if slices.Contains(t.except, underlying.Definition().Name) {
+		return underlying, nil
 	}
 
-	timeout, err := config.resolveTimeout(requested)
+	arguments := []tool.Argument{{Name: timeoutArgument, Schema: t.schema()}}
+
+	return tool.Wrap(underlying, arguments, t.execute)
+}
+
+func (t *Timeout) execute(run *kit.RunContext, call kit.ToolCall, next tool.Next) (kit.ToolOutput, error) {
+	timeout, err := t.duration(call.Arguments)
 	if err != nil {
 		return kit.ToolOutput{}, err
 	}
@@ -67,51 +64,35 @@ func executeWithTimeout(
 	return output, err
 }
 
-func (c Config) resolveTimeout(requested *int64) (time.Duration, error) {
-	if requested == nil {
-		return c.Timeout, nil
-	}
-
-	if *requested <= 0 {
-		return 0, fmt.Errorf("%s must be a positive integer", timeoutArgument)
-	}
-
-	maxSeconds := int64(c.MaxTimeout / time.Second)
-	if *requested > maxSeconds {
-		return 0, fmt.Errorf(
-			"%s exceeds the maximum of %d seconds",
-			timeoutArgument,
-			maxSeconds,
-		)
-	}
-
-	return time.Duration(*requested) * time.Second, nil
-}
-
-func parseTimeout(arguments map[string]any) (*int64, error) {
+func (t *Timeout) duration(arguments map[string]any) (time.Duration, error) {
 	value, exists := arguments[timeoutArgument]
 	if !exists {
-		return nil, nil
+		return t.config.Timeout, nil
 	}
 
 	data, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", timeoutArgument, err)
+		return 0, fmt.Errorf("parse %s: %w", timeoutArgument, err)
 	}
 
 	var seconds int64
-	if err := json.Unmarshal(data, &seconds); err != nil {
-		return nil, fmt.Errorf("%s must be a positive integer", timeoutArgument)
+	if err := json.Unmarshal(data, &seconds); err != nil || seconds <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", timeoutArgument)
 	}
 
-	return &seconds, nil
+	maxSeconds := int64(t.config.MaxTimeout / time.Second)
+	if seconds > maxSeconds {
+		return 0, fmt.Errorf("%s exceeds the maximum of %d seconds", timeoutArgument, maxSeconds)
+	}
+
+	return time.Duration(seconds) * time.Second, nil
 }
 
-func timeoutSchema(config Config) map[string]any {
+func (t *Timeout) schema() map[string]any {
 	return map[string]any{
 		"type":        "integer",
 		"minimum":     int64(1),
-		"maximum":     int64(config.MaxTimeout / time.Second),
-		"description": fmt.Sprintf("Execution timeout in seconds (default %d)", int64(config.Timeout/time.Second)),
+		"maximum":     int64(t.config.MaxTimeout / time.Second),
+		"description": fmt.Sprintf("Execution timeout in seconds (default %d)", int64(t.config.Timeout/time.Second)),
 	}
 }

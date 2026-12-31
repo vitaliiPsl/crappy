@@ -33,29 +33,27 @@ func TestContextInspectsEffectiveInputsWithoutExecution(t *testing.T) {
 	model := kittest.NewModel(t)
 	tool := kittest.NewTool(t, "lookup", "Search for information")
 	agents := agent.New(kit.AgentConfig{Instructions: "Be concise."}, contextModelResolver{model},
-		agent.WithToolSetFactory(func(build agent.BuildContext) (kit.ToolSet, error) {
-			timeout := tools.Timeout(tools.Config{Timeout: time.Second, MaxTimeout: time.Minute})
+		agent.WithContributors(
+			tools.NewTimeout(tools.Config{Timeout: time.Second, MaxTimeout: time.Minute}),
+			agent.ContributorFunc(func(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
+				if build.ExecutionID != "" {
+					t.Fatalf("inspection created an execution ID: %q", build.ExecutionID)
+				}
 
-			return agent.NewToolSet(build, timeout), nil
-		}),
-		agent.WithContributors(agent.ContributorFunc(func(_ context.Context, build agent.BuildContext) (agent.Contribution, error) {
-			if build.ExecutionID != "" {
-				t.Fatalf("inspection created an execution ID: %q", build.ExecutionID)
-			}
+				return agent.Contribution{
+					Source:       "Session Instructions",
+					Instructions: []string{"Follow local guidance."},
+					Tools:        []kit.Tool{tool},
+					Options: []adkagent.Option{
+						adkagent.WithOnModelRequestReady(func(*kit.RunContext, kit.ModelRequest) (bool, error) {
+							t.Fatal("inspection ran automatic compaction hooks")
 
-			return agent.Contribution{
-				Source:       "Session Instructions",
-				Instructions: []string{"Follow local guidance."},
-				Tools:        []kit.Tool{tool},
-				Options: []adkagent.Option{
-					adkagent.WithOnModelRequestReady(func(*kit.RunContext, kit.ModelRequest) (bool, error) {
-						t.Fatal("inspection ran automatic compaction hooks")
-
-						return false, nil
-					}),
-				},
-			}, nil
-		})),
+							return false, nil
+						}),
+					},
+				}, nil
+			}),
+		),
 	)
 	h := harness.New(storage, harness.WithExecutor(agent.ExecutorName, agent.NewExecutor(agents)))
 	t.Cleanup(func() { _ = h.Shutdown(ctx) })

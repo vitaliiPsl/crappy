@@ -19,7 +19,7 @@ func TestDiscoveryKeepsLargeCatalogOutOfModelContext(t *testing.T) {
 		external = append(external, kittest.NewTool(t, fmt.Sprintf("remote_%02d", index), strings.Repeat("Tool documentation. ", 100)))
 	}
 
-	set := registeredSet(t, external, external...)
+	set := registeredSet(t, external)
 	all := append(slices.Clone(external), NewTools(set)...)
 	estimator := token.NewCharacterEstimator()
 	full := token.EstimateRequest(estimator, kit.ModelRequest{Tools: all})
@@ -46,7 +46,7 @@ func TestSearchAndExactLoadSelectWithoutExecuting(t *testing.T) {
 	projects := kittest.NewTool(t, "mcp__linear__list_projects", "List projects")
 	core := kittest.NewTool(t, "read_file", "Read a file")
 
-	set := registeredSet(t, []kit.Tool{issues, projects}, core, issues, projects)
+	set := registeredSet(t, []kit.Tool{issues, projects}, core)
 	if tools := set.Tools(); len(tools) != 3 || tools[2] != core {
 		t.Fatalf("initial tools = %v", tools)
 	}
@@ -56,7 +56,7 @@ func TestSearchAndExactLoadSelectWithoutExecuting(t *testing.T) {
 		t.Fatalf("search = %v, %v", matches, err)
 	}
 
-	if tools := set.Tools(); len(tools) != 4 || tools[3] != issues {
+	if tools := set.Tools(); len(tools) != 4 || tools[3] != Defer(issues) {
 		t.Fatalf("selected tools = %v", tools)
 	}
 
@@ -76,7 +76,7 @@ func TestSearchAndExactLoadSelectWithoutExecuting(t *testing.T) {
 func TestFailedLoadDoesNotPartiallySelect(t *testing.T) {
 	remote := kittest.NewTool(t, "remote", "")
 
-	set := registeredSet(t, []kit.Tool{remote}, remote)
+	set := registeredSet(t, []kit.Tool{remote})
 	if _, err := set.Load("remote", "missing"); err == nil {
 		t.Fatal("unknown name loaded")
 	}
@@ -102,13 +102,13 @@ func TestFailedLoadDoesNotPartiallySelect(t *testing.T) {
 func registeredSet(t *testing.T, deferred []kit.Tool, tools ...kit.Tool) *ToolSet {
 	t.Helper()
 
-	set, err := NewToolSet(toolset.New(), func(tool kit.Tool) bool {
-		return slices.ContainsFunc(deferred, func(candidate kit.Tool) bool {
-			return candidate.Definition().Name == tool.Definition().Name
-		})
-	})
-	if err != nil {
+	set := NewToolSet(toolset.New())
+	if err := set.Register(NewTools(set)...); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, tool := range deferred {
+		tools = append(tools, Defer(tool))
 	}
 
 	if err := set.Register(tools...); err != nil {

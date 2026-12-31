@@ -5,12 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/vitaliipsl/crappy/harness/agent"
-	"github.com/vitaliipsl/crappy/internal/tools"
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
@@ -45,54 +41,6 @@ func TestToolPreservesRichAndStructuredErrorOutput(t *testing.T) {
 	if string(output.Content[1].Image.Data) != "image" || string(output.Content[2].Audio.Data) != "audio" ||
 		output.Content[3].Resource.URI != "test://record" || output.Content[4].Resource.Text != "context" {
 		t.Fatalf("rich content changed: %+v", output.Content)
-	}
-}
-
-func TestToolsKeepExistingTimeoutAndOutputCap(t *testing.T) {
-	t.Parallel()
-
-	connections := connected(t, ServerConfig{Name: "test", URL: serveHTTP(t, newTestServer()).URL})
-
-	limits := tools.DefaultConfig()
-	limits.Timeout = 100 * time.Millisecond
-	limits.MaxOutputBytes = 1024
-
-	var stored string
-
-	capOutput := tools.OutputCap(limits, func(_ context.Context, _ string, data []byte) (string, error) {
-		stored = string(data)
-
-		return "/tmp/mcp-output.txt", nil
-	})
-	for _, remote := range connections.Servers()[0].Tools {
-		wrapped, err := tools.Timeout(limits)(agent.BuildContext{}, remote)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		wrapped, err = capOutput(agent.BuildContext{}, wrapped)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		name := remote.Definition().Name
-		if !strings.HasSuffix(name, "__slow") && !strings.HasSuffix(name, "__large") {
-			continue
-		}
-
-		output, err := wrapped.Execute(kit.NewRunContext(t.Context()), kit.NewToolCall("call", name, nil))
-		if strings.HasSuffix(name, "__slow") {
-			if err == nil || !strings.Contains(err.Error(), "timed out") {
-				t.Fatalf("remote timeout = %v", err)
-			}
-
-			continue
-		}
-
-		text := kit.ContentsText(output.Content)
-		if err != nil || len(text) > limits.MaxOutputBytes || !strings.Contains(text, "full output:") || len(stored) <= limits.MaxOutputBytes {
-			t.Fatalf("remote output capping = %q, %v", text, err)
-		}
 	}
 }
 

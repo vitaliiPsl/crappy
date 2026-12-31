@@ -10,8 +10,8 @@ import (
 func TestToolSetKeepsUnexposedToolsRegistered(t *testing.T) {
 	remote := kittest.NewTool(t, "remote", "")
 
-	set := registeredSet(t, []kit.Tool{remote}, remote)
-	if resolved, found := set.Lookup("remote"); !found || resolved != remote {
+	set := registeredSet(t, []kit.Tool{remote})
+	if resolved, found := set.Lookup("remote"); !found || resolved != Defer(remote) {
 		t.Fatal("exposure changed registration")
 	}
 

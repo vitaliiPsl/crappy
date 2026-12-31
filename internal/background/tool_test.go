@@ -9,11 +9,10 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	"github.com/vitaliiPsl/crappy-adk/x/tool"
 
-	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/internal/tools"
 )
 
-func TestToolBackgroundTimeoutExceedsForegroundMiddlewareLimit(t *testing.T) {
+func TestToolBackgroundTimeoutExceedsForegroundLimit(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -38,7 +37,7 @@ func TestToolBackgroundTimeoutExceedsForegroundMiddlewareLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wrapped, err = tools.Timeout(tools.Config{Timeout: 100 * time.Millisecond, MaxTimeout: 200 * time.Millisecond})(agent.BuildContext{}, wrapped)
+	wrapped, err = tools.NewTimeout(tools.Config{Timeout: 100 * time.Millisecond, MaxTimeout: 200 * time.Millisecond}).Wrap(wrapped)
 	if err != nil {
 		t.Fatal(err)
 	}

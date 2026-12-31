@@ -136,17 +136,8 @@ func TestFactoryBuildsAgentThatInspectsWithoutRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	contributions, toolSets := 0, 0
+	contributions := 0
 	factory := agent.New(kit.AgentConfig{Instructions: "base instructions"}, staticModelResolver{model},
-		agent.WithToolSetFactory(func(received agent.BuildContext) (kit.ToolSet, error) {
-			if !reflect.DeepEqual(received.BuildRequest, build) || received.Model != model {
-				t.Fatalf("tool set received %+v, want the supplied request and model", received)
-			}
-
-			toolSets++
-
-			return agent.NewToolSet(received), nil
-		}),
 		agent.WithContributors(
 			contribute(agent.Contribution{Tools: []kit.Tool{base}}),
 			agent.ContributorFunc(func(_ context.Context, received agent.BuildContext) (agent.Contribution, error) {
@@ -186,8 +177,8 @@ func TestFactoryBuildsAgentThatInspectsWithoutRunning(t *testing.T) {
 		t.Fatalf("inspection changed the session log: %+v, %v", after, err)
 	}
 
-	if contributions != 1 || toolSets != 1 {
-		t.Fatalf("contributions=%d, tool sets=%d, want 1/1", contributions, toolSets)
+	if contributions != 1 {
+		t.Fatalf("contributions=%d, want 1", contributions)
 	}
 
 	model.AssertNeverCalled(t)
@@ -340,15 +331,7 @@ func TestFactoryRegistersToolsInOrder(t *testing.T) {
 	contributed := kittest.NewTool(t, "contributed", "")
 	extra := kittest.NewTool(t, "extra", "")
 
-	var registered []kit.Tool
-
-	prepare := func(_ agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
-		registered = append(registered, tool)
-
-		return tool, nil
-	}
 	factory := agent.New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
-		agent.WithToolSetFactory(toolSetWith(prepare)),
 		agent.WithContributors(
 			contribute(agent.Contribution{
 				Tools:   []kit.Tool{base},
@@ -358,142 +341,36 @@ func TestFactoryRegistersToolsInOrder(t *testing.T) {
 		),
 	)
 
-	if _, err := factory.Build(t.Context(), testBuildRequest(), adkagent.WithTools(extra)); err != nil {
+	built, err := factory.Build(t.Context(), testBuildRequest(), adkagent.WithTools(extra))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := built.Context(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := []kit.Tool{base, plugin, contributed, extra}
-	if !slices.Equal(registered, want) {
-		t.Fatalf("registered tools = %v, want %v", registered, want)
-	}
-}
-
-func TestFactoryUsesPreparedTools(t *testing.T) {
-	t.Parallel()
-
-	call := kit.NewToolCall("call-1", "selected", nil)
-	model := kittest.NewModel(t,
-		kittest.ModelResult{Response: kit.ModelResponse{
-			Message: kit.NewModelMessage(kit.NewToolCallContent(call)), FinishReason: kit.FinishReasonToolCall,
-		}},
-		kittest.ModelResult{Response: kit.ModelResponse{
-			Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
-		}},
-	)
-	selected := kittest.NewTool(t, "selected", "Selected tool")
-	prepared := kittest.NewTool(t, "selected", "Prepared tool", kittest.ToolResult{Result: "prepared output"})
-	prepare := func(build agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
-		if build.ExecutionID != "execution-1" || tool != selected {
-			t.Fatalf("unexpected preparation: execution=%q, tool=%v", build.ExecutionID, tool)
-		}
-
-		return prepared, nil
-	}
-	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
-		agent.WithToolSetFactory(toolSetWith(prepare)),
-		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{selected}})),
-	)
-
-	preview := inspect(t, factory, testBuildRequest())
-
-	if len(preview.Tools) != 1 || preview.Tools[0] != prepared {
-		t.Fatalf("preview tools = %v, want prepared tool", preview.Tools)
-	}
-
-	built, err := factory.Build(t.Context(), testBuildRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := built.Run(t.Context(), kit.NewUserMessage(kit.NewTextContent("use selected"))); err != nil {
-		t.Fatal(err)
-	}
-
-	if model.CallAt(0).Tools[0] != prepared {
-		t.Fatal("model request did not use the prepared tool")
-	}
-
-	prepared.AssertCallCount(t, 1)
-	selected.AssertNeverCalled(t)
-}
-
-func TestFactoryPreparesToolsRegisteredByOptions(t *testing.T) {
-	model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
-		Message:      kit.NewModelMessage(kit.NewToolCallContent(kit.NewToolCall("call", "plugin_tool", nil))),
-		FinishReason: kit.FinishReasonToolCall,
-	}}, kittest.ModelResult{Response: kit.ModelResponse{
-		Message: kit.NewModelMessage(kit.NewTextContent("done")), FinishReason: kit.FinishReasonStop,
-	}})
-	original := kittest.NewTool(t, "plugin_tool", "original")
-	prepared := kittest.NewTool(t, "plugin_tool", "prepared", kittest.ToolResult{Result: "ready"})
-	prepare := func(_ agent.BuildContext, tool kit.Tool) (kit.Tool, error) {
-		if tool != original {
-			t.Fatal("unexpected tool registered")
-		}
-
-		return prepared, nil
-	}
-	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
-		agent.WithToolSetFactory(toolSetWith(prepare)),
-		agent.WithContributors(contribute(agent.Contribution{Options: []adkagent.Option{adkagent.WithTools(original)}})),
-	)
-
-	built, err := factory.Build(t.Context(), testBuildRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := built.Run(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	if tools := model.CallAt(0).Tools; len(tools) != 1 || tools[0] != prepared {
-		t.Fatal("option-registered tools bypassed preparation")
-	}
-
-	prepared.AssertCallCount(t, 1)
-	original.AssertNeverCalled(t)
-}
-
-func TestFactoryReturnsToolSetCreationError(t *testing.T) {
-	t.Parallel()
-
-	failure := errors.New("cannot create tool set")
-	factory := agent.New(kit.AgentConfig{}, staticModelResolver{kittest.NewModel(t)},
-		agent.WithToolSetFactory(func(agent.BuildContext) (kit.ToolSet, error) {
-			return nil, failure
-		}),
-	)
-
-	if _, err := factory.Build(t.Context(), testBuildRequest()); !errors.Is(err, failure) {
-		t.Fatalf("Build() error = %v, want %v", err, failure)
+	if !slices.Equal(preview.Tools, want) {
+		t.Fatalf("registered tools = %v, want %v", preview.Tools, want)
 	}
 }
 
 func TestFactoryReturnsToolRegistrationError(t *testing.T) {
 	t.Parallel()
 
-	failure := errors.New("cannot prepare tool")
 	model := kittest.NewModel(t)
-	prepare := func(agent.BuildContext, kit.Tool) (kit.Tool, error) {
-		return nil, failure
-	}
+	tool := kittest.NewTool(t, "lookup", "")
 	factory := agent.New(kit.AgentConfig{}, staticModelResolver{model},
-		agent.WithToolSetFactory(toolSetWith(prepare)),
-		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{kittest.NewTool(t, "lookup", "")}})),
+		agent.WithContributors(contribute(agent.Contribution{Tools: []kit.Tool{tool}})),
 	)
 
-	if _, err := factory.Build(t.Context(), testBuildRequest()); !errors.Is(err, failure) {
-		t.Fatalf("Build() error = %v, want preparation failure", err)
+	if _, err := factory.Build(t.Context(), testBuildRequest(), adkagent.WithTools(tool)); err == nil {
+		t.Fatal("accepted duplicate tool")
 	}
 
 	model.AssertNeverCalled(t)
-}
-
-func toolSetWith(middleware agent.ToolMiddleware) agent.ToolSetFactory {
-	return func(build agent.BuildContext) (kit.ToolSet, error) {
-		return agent.NewToolSet(build, middleware), nil
-	}
 }
 
 func contribute(contribution agent.Contribution) agent.Contributor {

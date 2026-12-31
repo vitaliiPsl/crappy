@@ -11,6 +11,7 @@ import (
 
 	"github.com/vitaliiPsl/crappy-adk/x/retry"
 
+	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/memory"
 	"github.com/vitaliipsl/crappy/internal/model"
 	"github.com/vitaliipsl/crappy/internal/schedule"
@@ -70,6 +71,10 @@ func TestLoadFileSeedsDefaults(t *testing.T) {
 
 	if !strings.Contains(string(data), "timeout: 30s") {
 		t.Fatalf("seeded settings = %q, want tool timeout", data)
+	}
+
+	if loaded.Authorization.Default != authorization.Review || !strings.Contains(string(data), "default: review") {
+		t.Fatalf("seeded settings = %q, want authorization default review", data)
 	}
 
 	if !strings.Contains(string(data), "max_output_bytes: 65536") {
@@ -174,13 +179,77 @@ providers:
 	}
 }
 
-func TestLoadFileRejectsInvalidTUISettings(t *testing.T) {
+func TestLoadFileAuthorization(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]authorization.Decision{
+		"bash":                   authorization.Deny,
+		"mcp__work__list-issues": authorization.Allow,
+		"mcp__work__new":         authorization.Ask,
+	}
+
+	for _, rules := range []string{
+		"{bash: deny, mcp__work__list-issues: allow}",
+		"{mcp__work__list-issues: allow, bash: deny}",
+	} {
+		path := filepath.Join(t.TempDir(), "settings.yaml")
+		writeSettings(t, path, "authorization:\n  default: ask\n  tools: "+rules+"\n")
+
+		loaded, err := LoadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for name, decision := range want {
+			if got := loaded.Authorization.Decide(name); got != decision {
+				t.Errorf("Decide(%q) = %q, want %q", name, got, decision)
+			}
+		}
+	}
+}
+
+func TestLoadFileRejectsInvalidSettings(t *testing.T) {
+	t.Parallel()
+
 	for _, contents := range []string{
-		"tui:\n  rendering: unknown\n",
-		"tui:\n  theme: unknown\n",
-		"tui:\n  colors:\n    primary: blue\n",
-		"tui:\n  colors:\n    text: '#abc'\n",
-		"tui:\n  colors:\n    unknown: '#abbccd'\n",
+		"providers: [{id: work, api: openai, unknown: value}]",
+		"providers: [{id: work, api: openai}, {id: work, api: anthropic}]",
+
+		"tools: {timeout: 999ms}",
+		"tools: {timeout: 2m, max_timeout: 1m}",
+		"tools: {max_background_timeout: 0s}",
+		"tools: {max_background_timeout: -1s}",
+		"tools: {max_background_timeout: 1ms}",
+		"tools: {max_output_bytes: 0}",
+		"tools: {max_output_bytes: 1023}",
+
+		"authorization: {default: allow}",
+		"authorization: {default: unknown}",
+		"authorization: {tools: {bash: unknown}}",
+		"authorization: {tools: {bash: deny, bash: allow}}",
+		"authorization: {tools: {'': allow}}",
+		"authorization: {tools: {'mcp__work__*': allow}}",
+		"authorization: {tools: {'bash git': allow}}",
+		"authorization: {tools: {" + strings.Repeat("a", 65) + ": allow}}",
+
+		"scheduling: {poll_interval: 0s}",
+		"scheduling: {poll_interval: -1s}",
+		"scheduling: {poll_interval: invalid}",
+
+		"mcp: {connect_timeout: 0s}",
+		"mcp: {poll_interval: 0s}",
+		"mcp: {servers: [{name: work}]}",
+		"mcp: {servers: [{name: work__team, command: server}]}",
+		"mcp: {servers: [{name: work_, command: server}]}",
+		"mcp: {servers: [{name: work, command: server, url: 'https://example.com/mcp'}]}",
+		"mcp: {servers: [{name: work, url: example.com/mcp}]}",
+		"mcp: {servers: [{name: work, command: server}, {name: work, command: server}]}",
+
+		"tui: {rendering: unknown}",
+		"tui: {theme: unknown}",
+		"tui: {colors: {primary: blue}}",
+		"tui: {colors: {text: '#abc'}}",
+		"tui: {colors: {unknown: '#abbccd'}}",
 	} {
 		path := filepath.Join(t.TempDir(), "settings.yaml")
 		writeSettings(t, path, contents)
@@ -191,137 +260,33 @@ func TestLoadFileRejectsInvalidTUISettings(t *testing.T) {
 	}
 }
 
-func TestLoadFileRejectsInvalidMCPSettings(t *testing.T) {
+func TestLoadFileToolLimits(t *testing.T) {
 	t.Parallel()
 
-	for _, contents := range []string{
-		"mcp:\n  connect_timeout: 0s\n",
-		"mcp:\n  poll_interval: 0s\n",
-		"mcp:\n  servers:\n    - name: work\n",
-		"mcp:\n  servers:\n    - name: work\n      command: server\n      url: https://example.com/mcp\n",
-		"mcp:\n  servers:\n    - name: work\n      url: example.com/mcp\n",
-		"mcp:\n  servers:\n    - name: work\n      command: server\n    - name: work\n      command: server\n",
+	for _, limits := range []struct {
+		background time.Duration
+		output     int
+	}{
+		{time.Second, 1024},
+		{2 * time.Hour, 4096},
 	} {
 		path := filepath.Join(t.TempDir(), "settings.yaml")
-		writeSettings(t, path, contents)
-
-		if _, err := LoadFile(path); err == nil {
-			t.Fatal("accepted invalid MCP settings")
-		}
-	}
-}
-
-func TestLoadFileRejectsInvalidSchedulePollInterval(t *testing.T) {
-	t.Parallel()
-
-	for _, interval := range []string{"0s", "-1s", "invalid"} {
-		t.Run(interval, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "settings.yaml")
-			writeSettings(t, path, "scheduling:\n  poll_interval: "+interval+"\n")
-
-			if _, err := LoadFile(path); err == nil {
-				t.Fatal("accepted invalid schedule poll interval")
-			}
-		})
-	}
-}
-
-func TestLoadFileRejectsUnknownFields(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "settings.yaml")
-	writeSettings(t, path, `
-providers:
-  - id: provider
-    api: openai
-    unknown: value
-`)
-
-	if _, err := LoadFile(path); err == nil {
-		t.Fatal("LoadFile() error = nil, want unknown field error")
-	}
-}
-
-func TestSettingsRejectsDuplicateProviderIDs(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "settings.yaml")
-	writeSettings(t, path, `
-providers:
-  - id: provider
-    api: openai
-  - id: provider
-    api: anthropic
-`)
-
-	if _, err := LoadFile(path); err == nil {
-		t.Fatal("LoadFile() error = nil, want duplicate provider error")
-	}
-}
-
-func TestLoadFileRejectsInvalidToolTimeouts(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "settings.yaml")
-	writeSettings(t, path, `
+		writeSettings(t, path, fmt.Sprintf(`
 tools:
-  timeout: 2m
-  max_timeout: 1m
-providers:
-  - id: provider
-    api: openai
-`)
+  timeout: 1s
+  max_background_timeout: %s
+  max_output_bytes: %d
+`, limits.background, limits.output))
 
-	if _, err := LoadFile(path); err == nil {
-		t.Fatal("LoadFile() error = nil, want invalid tool timeout error")
-	}
-}
+		loaded, err := LoadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-func TestLoadFileValidatesBackgroundTimeoutLimit(t *testing.T) {
-	t.Parallel()
-
-	for _, limit := range []time.Duration{0, -time.Second, time.Millisecond, time.Second, 2 * time.Hour} {
-		t.Run(limit.String(), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "settings.yaml")
-			writeSettings(t, path, fmt.Sprintf("tools:\n  max_background_timeout: %s\n", limit))
-
-			loaded, err := LoadFile(path)
-			if limit < time.Second {
-				if err == nil {
-					t.Fatal("accepted a background timeout limit below one second")
-				}
-
-				return
-			}
-
-			if err != nil || loaded.Tools.MaxBackgroundTimeout != limit {
-				t.Fatalf("background timeout limit = %s, %v; want %s", loaded.Tools.MaxBackgroundTimeout, err, limit)
-			}
-		})
-	}
-}
-
-func TestLoadFileValidatesToolOutputLimit(t *testing.T) {
-	t.Parallel()
-
-	for _, limit := range []int{0, 1023, 1024, 4096} {
-		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "settings.yaml")
-			writeSettings(t, path, fmt.Sprintf("tools:\n  max_output_bytes: %d\n", limit))
-
-			loaded, err := LoadFile(path)
-			if limit < 1024 {
-				if err == nil {
-					t.Fatal("LoadFile() accepted an output limit below 1024 bytes")
-				}
-
-				return
-			}
-
-			if err != nil || loaded.Tools.MaxOutputBytes != limit {
-				t.Fatalf("output limit = %d, error = %v; want %d", loaded.Tools.MaxOutputBytes, err, limit)
-			}
-		})
+		tools := loaded.Tools
+		if tools.Timeout != time.Second || tools.MaxBackgroundTimeout != limits.background || tools.MaxOutputBytes != limits.output {
+			t.Errorf("unexpected tool limits %+v", tools)
+		}
 	}
 }
 

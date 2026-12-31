@@ -10,7 +10,6 @@ import (
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 
-	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/internal/tools"
 )
 
@@ -33,7 +32,7 @@ func TestGetToolCapsTextStructuredOutputAndErrors(t *testing.T) {
 	receiveCompletion(t.Context(), t, manager)
 
 	blobs := make(map[string][]byte)
-	capOutput := tools.OutputCap(tools.Config{MaxOutputBytes: 1024}, func(_ context.Context, sessionID string, data []byte) (string, error) {
+	capOutput := tools.NewOutputCap(1024, func(_ context.Context, sessionID string, data []byte) (string, error) {
 		if sessionID != "session" {
 			t.Errorf("blob session = %s", sessionID)
 		}
@@ -44,16 +43,21 @@ func TestGetToolCapsTextStructuredOutputAndErrors(t *testing.T) {
 		return path, nil
 	})
 
-	get, err := capOutput(agent.BuildContext{BuildRequest: agent.BuildRequest{SessionID: "session"}}, findTool(t, NewTools(manager, "session"), "job_get"))
+	get := findTool(t, NewTools(manager, "session"), "job_get")
+	run := kit.NewRunContext(t.Context())
+	call := kit.NewToolCall("get", "job_get", map[string]any{"id": record.ID})
+
+	output, err := get.Execute(run, call)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	output, err := get.Execute(kit.NewRunContext(t.Context()), kit.NewToolCall("get", "job_get", map[string]any{"id": record.ID}))
+	result, err := capOutput.OnToolResult("session")(run, kit.NewToolResult(call, output, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	output = result.Output
 	if len(blobs) != 3 || len(output.Content) != 3 || output.Structured != nil {
 		t.Fatalf("output escaped capping: blobs=%d, output=%+v", len(blobs), output)
 	}

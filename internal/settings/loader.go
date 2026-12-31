@@ -11,10 +11,11 @@ import (
 	"github.com/go-playground/validator/v10"
 	"gopkg.in/yaml.v3"
 
+	"github.com/vitaliipsl/crappy/internal/tools"
 	"github.com/vitaliipsl/crappy/internal/utils"
 )
 
-var validatorInstance = validator.New(validator.WithRequiredStructEnabled())
+var validatorInstance = newValidator()
 
 func Path() (string, error) {
 	return utils.ResolvePath(cmp.Or(os.Getenv(EnvPath), DefaultPath))
@@ -97,6 +98,19 @@ func loadFile(path string) (Settings, error) {
 	}
 
 	return value, nil
+}
+
+func newValidator() *validator.Validate {
+	v := validator.New(validator.WithRequiredStructEnabled())
+
+	err := v.RegisterValidation("toolname", func(field validator.FieldLevel) bool {
+		return tools.ValidName(field.Field().String())
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	return v
 }
 
 func decode(data []byte, value any) error {

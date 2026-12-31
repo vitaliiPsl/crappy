@@ -10,7 +10,8 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Name  string   `yaml:"name" validate:"required"`
+	// The first "__" after the MCP prefix must separate server and tool.
+	Name  string   `yaml:"name" validate:"required,excludes=__,endsnotwith=_"`
 	Tools []string `yaml:"tools,omitempty"`
 
 	Command string            `yaml:"command,omitempty" validate:"required_without=URL,excluded_with=URL"`

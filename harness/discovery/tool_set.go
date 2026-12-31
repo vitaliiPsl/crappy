@@ -6,32 +6,29 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/kit"
 )
 
+type deferredTool struct{ kit.Tool }
+
+// Defer hides the tool's schema until loaded when discovery is enabled.
+func Defer(tool kit.Tool) kit.Tool {
+	return deferredTool{tool}
+}
+
 type ToolSet struct {
-	registry  kit.ToolSet
-	deferTool func(kit.Tool) bool
-	entries   []entry
-	byName    map[string]entry
-	selected  map[string]bool
-	mu        sync.RWMutex
+	registry kit.ToolSet
+	entries  []entry
+	byName   map[string]entry
+	hidden   map[string]bool
+	mu       sync.RWMutex
 }
 
 var _ kit.ToolSet = (*ToolSet)(nil)
 
-// NewToolSet registers search/load tools through registry, including its middleware.
-func NewToolSet(registry kit.ToolSet, deferTool func(kit.Tool) bool) (*ToolSet, error) {
-	set := &ToolSet{
-		registry:  registry,
-		deferTool: deferTool,
-		byName:    make(map[string]entry),
-		selected:  make(map[string]bool),
+func NewToolSet(registry kit.ToolSet) *ToolSet {
+	return &ToolSet{
+		registry: registry,
+		byName:   make(map[string]entry),
+		hidden:   make(map[string]bool),
 	}
-	set.indexRegisteredTools(registry.Tools())
-
-	if err := registry.Register(NewTools(set)...); err != nil {
-		return nil, err
-	}
-
-	return set, nil
 }
 
 func (s *ToolSet) Register(tools ...kit.Tool) error {
@@ -42,22 +39,20 @@ func (s *ToolSet) Register(tools ...kit.Tool) error {
 		return err
 	}
 
-	s.indexRegisteredTools(tools)
-
-	return nil
-}
-
-func (s *ToolSet) indexRegisteredTools(tools []kit.Tool) {
 	for _, tool := range tools {
-		prepared, _ := s.registry.Lookup(tool.Definition().Name)
-		if !s.deferTool(prepared) {
+		if _, deferred := tool.(deferredTool); !deferred {
 			continue
 		}
 
+		name := tool.Definition().Name
+		prepared, _ := s.registry.Lookup(name)
 		item := newEntry(prepared.Definition())
 		s.entries = append(s.entries, item)
-		s.byName[item.match.Name] = item
+		s.byName[name] = item
+		s.hidden[name] = true
 	}
+
+	return nil
 }
 
 func (s *ToolSet) Tools() []kit.Tool {
@@ -66,8 +61,7 @@ func (s *ToolSet) Tools() []kit.Tool {
 
 	var exposed []kit.Tool
 	for _, tool := range s.registry.Tools() {
-		name := tool.Definition().Name
-		if _, deferred := s.byName[name]; !deferred || s.selected[name] {
+		if !s.hidden[tool.Definition().Name] {
 			exposed = append(exposed, tool)
 		}
 	}

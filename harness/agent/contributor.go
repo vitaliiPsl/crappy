@@ -9,7 +9,8 @@ import (
 
 type BuildContext struct {
 	BuildRequest
-	Model kit.Model
+	Model   kit.Model
+	ToolSet kit.ToolSet
 }
 
 type Contribution struct {
@@ -17,6 +18,9 @@ type Contribution struct {
 	Instructions []string
 	Tools        []kit.Tool
 	Options      []adkagent.Option
+
+	// Wrap BuildContext.ToolSet before the agent registers any tools.
+	ToolSet kit.ToolSet
 }
 
 // Contributor also runs when an agent is built only for inspection, so it must

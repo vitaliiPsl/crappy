@@ -12,7 +12,7 @@ import (
 func TestDiscoveryToolsReturnSummariesAndLoadKnownNames(t *testing.T) {
 	remote := kittest.NewTool(t, "remote", "Read records\nLong instructions")
 
-	set := registeredSet(t, []kit.Tool{remote}, remote)
+	set := registeredSet(t, []kit.Tool{remote})
 	for _, tool := range set.Tools() {
 		arguments := map[string]any{"query": "read records"}
 		if tool.Definition().Name == LoadToolName {

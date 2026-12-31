@@ -11,7 +11,9 @@ import (
 	"github.com/vitaliipsl/crappy/harness/compaction"
 	"github.com/vitaliipsl/crappy/harness/compaction/automatic"
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
+	"github.com/vitaliipsl/crappy/harness/discovery"
 	"github.com/vitaliipsl/crappy/harness/token"
+	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/background"
 	"github.com/vitaliipsl/crappy/internal/clients"
 	"github.com/vitaliipsl/crappy/internal/config"
@@ -25,6 +27,7 @@ import (
 	"github.com/vitaliipsl/crappy/internal/service"
 	"github.com/vitaliipsl/crappy/internal/settings"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
+	"github.com/vitaliipsl/crappy/internal/tools"
 	"github.com/vitaliipsl/crappy/internal/tools/local"
 )
 
@@ -94,9 +97,14 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	}
 
 	agents := agent.New(configuration.AgentConfig(), resolver,
-		agent.WithToolSetFactory(newToolSetFactory(settings.Tools, storage)),
 		agent.WithContributors(
 			automaticCompaction,
+			authorization.NewContributor(settings.Authorization),
+			tools.NewOutputCap(settings.Tools.MaxOutputBytes, storage.PutBlob),
+			tools.NewTimeout(settings.Tools, prompt.AskToolName),
+			// Discovery registers tools first so it sees deferred markers before timeout wrapping.
+			discovery.NewContributor(),
+
 			instructions.NewContributor(),
 			local.NewContributor(jobManager),
 			prompt.NewContributor(),

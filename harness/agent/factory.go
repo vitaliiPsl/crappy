@@ -6,6 +6,7 @@ import (
 
 	adkagent "github.com/vitaliiPsl/crappy-adk/agent"
 	"github.com/vitaliiPsl/crappy-adk/kit"
+	"github.com/vitaliiPsl/crappy-adk/x/toolset"
 
 	"github.com/vitaliipsl/crappy/harness/interaction"
 	"github.com/vitaliipsl/crappy/harness/session/state"
@@ -23,15 +24,7 @@ type ModelResolver interface {
 	Resolve(context.Context) (kit.Model, error)
 }
 
-type ToolSetFactory func(BuildContext) (kit.ToolSet, error)
-
 type Option func(*Factory)
-
-func WithToolSetFactory(newToolSet ToolSetFactory) Option {
-	return func(factory *Factory) {
-		factory.newToolSet = newToolSet
-	}
-}
 
 func WithContributors(contributors ...Contributor) Option {
 	return func(factory *Factory) {
@@ -42,7 +35,6 @@ func WithContributors(contributors ...Contributor) Option {
 type Factory struct {
 	config       kit.AgentConfig
 	models       ModelResolver
-	newToolSet   ToolSetFactory
 	contributors []Contributor
 }
 
@@ -68,22 +60,18 @@ func (f *Factory) Build(ctx context.Context, request BuildRequest, extraOptions 
 	build := BuildContext{
 		BuildRequest: request,
 		Model:        model,
+		ToolSet:      toolset.New(),
 	}
 
-	options := []adkagent.Option{adkagent.WithConfig(f.config)}
-	if f.newToolSet != nil {
-		tools, err := f.newToolSet(build)
-		if err != nil {
-			return nil, fmt.Errorf("create tool set: %w", err)
-		}
-
-		options = append(options, adkagent.WithToolSet(tools))
-	}
-
+	var options []adkagent.Option
 	for i, contributor := range f.contributors {
 		contribution, err := contributor.Contribute(ctx, build)
 		if err != nil {
 			return nil, fmt.Errorf("contributor %d: %w", i, err)
+		}
+
+		if contribution.ToolSet != nil {
+			build.ToolSet = contribution.ToolSet
 		}
 
 		options = append(options,
@@ -93,9 +81,12 @@ func (f *Factory) Build(ctx context.Context, request BuildRequest, extraOptions 
 		options = append(options, contribution.Options...)
 	}
 
-	options = append(options, extraOptions...)
-
-	built, err := adkagent.New(model, request.History, options...)
+	built, err := adkagent.New(model, request.History,
+		adkagent.WithConfig(f.config),
+		adkagent.WithToolSet(build.ToolSet),
+		adkagent.WithExtensions(options...),
+		adkagent.WithExtensions(extraOptions...),
+	)
 	if err != nil {
 		return nil, err
 	}

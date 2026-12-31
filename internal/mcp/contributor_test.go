@@ -39,7 +39,7 @@ func TestContributorReadsServersAndReportsFailures(t *testing.T) {
 		instructions := strings.Join(contribution.Instructions, "\n")
 		if !strings.Contains(instructions, "Use these tools for testing.") || !strings.Contains(instructions, `MCP server "offline" is unavailable`) ||
 			!strings.Contains(instructions, "`crappy mcp login locked`") ||
-			!strings.Contains(instructions, "before calling:\nmcp__work__echo\n") {
+			!strings.Contains(instructions, "mcp__work__echo") || strings.Contains(instructions, discovery.LoadToolName) {
 			t.Fatalf("missing instructions or availability: %s", instructions)
 		}
 
@@ -53,6 +53,40 @@ func TestContributorReadsServersAndReportsFailures(t *testing.T) {
 	contribution, err := contributor.Contribute(t.Context(), agent.BuildContext{})
 	if err != nil || len(contribution.Tools) != 0 {
 		t.Fatalf("closed connections still contribute tools: %+v, %v", contribution.Tools, err)
+	}
+}
+
+func TestContributorWithoutDiscovery(t *testing.T) {
+	t.Parallel()
+
+	connections := connected(t, ServerConfig{Name: "work", Tools: []string{"echo"}, URL: serveHTTP(t, newTestServer()).URL})
+	store := entry.NewMemoryStore()
+	broker := event.NewBroker("session", store)
+	t.Cleanup(broker.Close)
+
+	factory := agent.New(kit.AgentConfig{}, contributorModelResolver{kittest.NewModel(t)},
+		agent.WithContributors(NewContributor(connections)),
+	)
+
+	built, err := factory.Build(t.Context(), agent.BuildRequest{
+		SessionID: "session",
+		History:   agent.NewHistory("session", "", store, broker),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := built.Context(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(loaded.Tools) != 1 || loaded.Tools[0].Definition().Name != "mcp__work__echo" {
+		t.Fatalf("tools without discovery = %+v", loaded.Tools)
+	}
+
+	if strings.Contains(loaded.InstructionsText(), discovery.LoadToolName) {
+		t.Fatal("agent was told to load an already exposed tool")
 	}
 }
 
@@ -87,20 +121,18 @@ func TestContributorDiscoversAndExecutesPreparedMCPTools(t *testing.T) {
 
 	var stored []byte
 
-	capOutput := tools.OutputCap(limits, func(_ context.Context, _ string, data []byte) (string, error) {
+	capOutput := tools.NewOutputCap(limits.MaxOutputBytes, func(_ context.Context, _ string, data []byte) (string, error) {
 		stored = data
 
 		return "/tmp/discovered-output.txt", nil
 	})
 	factory := agent.New(kit.AgentConfig{}, contributorModelResolver{model},
-		agent.WithToolSetFactory(func(build agent.BuildContext) (kit.ToolSet, error) {
-			registry := agent.NewToolSet(build, capOutput, tools.Timeout(limits))
-
-			return discovery.NewToolSet(registry, func(tool kit.Tool) bool {
-				return strings.HasPrefix(tool.Definition().Name, ToolPrefix)
-			})
-		}),
-		agent.WithContributors(NewContributor(connections)),
+		agent.WithContributors(
+			NewContributor(connections),
+			capOutput,
+			tools.NewTimeout(limits),
+			discovery.NewContributor(),
+		),
 	)
 	store := entry.NewMemoryStore()
 	broker := event.NewBroker("session", store)

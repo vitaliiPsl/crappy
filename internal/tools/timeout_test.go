@@ -9,8 +9,6 @@ import (
 
 	"github.com/vitaliiPsl/crappy-adk/kit"
 	adktool "github.com/vitaliiPsl/crappy-adk/x/tool"
-
-	"github.com/vitaliipsl/crappy/harness/agent"
 )
 
 type testTool struct {
@@ -37,11 +35,11 @@ func TestTimeoutExposesAgentOverride(t *testing.T) {
 		MaxTimeout: time.Minute,
 	}
 
-	wrapped, err := Timeout(config)(agent.BuildContext{}, testTool{
+	wrapped, err := NewTimeout(config).Wrap(testTool{
 		definition: kit.ToolDefinition{Name: "test"},
 	})
 	if err != nil {
-		t.Fatalf("Timeout() error = %v", err)
+		t.Fatalf("Wrap() error = %v", err)
 	}
 
 	property := timeoutProperty(t, wrapped.Definition())
@@ -60,10 +58,10 @@ func TestTimeoutUsesRequestedTimeoutAndRemovesArgument(t *testing.T) {
 
 	var received kit.ToolCall
 
-	wrapped, err := Timeout(Config{
+	wrapped, err := NewTimeout(Config{
 		Timeout:    time.Second,
 		MaxTimeout: time.Minute,
-	})(agent.BuildContext{}, testTool{
+	}).Wrap(testTool{
 		definition: kit.ToolDefinition{Name: "test"},
 		execute: func(run *kit.RunContext, call kit.ToolCall) (kit.ToolOutput, error) {
 			received = call
@@ -81,14 +79,14 @@ func TestTimeoutUsesRequestedTimeoutAndRemovesArgument(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("Timeout() error = %v", err)
+		t.Fatalf("Wrap() error = %v", err)
 	}
 
 	call := kit.NewToolCall("call", "test", map[string]any{
 		"value":         "kept",
 		timeoutArgument: float64(2),
 	})
-	if _, err := wrapped.Execute(kit.NewRunContext(context.Background()), call); err != nil {
+	if _, err := wrapped.Execute(kit.NewRunContext(t.Context()), call); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
@@ -120,16 +118,16 @@ func TestTimeoutArgumentBypassesUnderlyingSchema(t *testing.T) {
 		},
 	)
 
-	wrapped, err := Timeout(Config{
+	wrapped, err := NewTimeout(Config{
 		Timeout:    time.Second,
 		MaxTimeout: time.Minute,
-	})(agent.BuildContext{}, underlying)
+	}).Wrap(underlying)
 	if err != nil {
-		t.Fatalf("Timeout() error = %v", err)
+		t.Fatalf("Wrap() error = %v", err)
 	}
 
 	output, err := wrapped.Execute(
-		kit.NewRunContext(context.Background()),
+		kit.NewRunContext(t.Context()),
 		kit.NewToolCall("call", "test", map[string]any{
 			"value":         "done",
 			timeoutArgument: float64(2),
@@ -147,16 +145,16 @@ func TestTimeoutArgumentBypassesUnderlyingSchema(t *testing.T) {
 func TestTimeoutReturnsToolTimeout(t *testing.T) {
 	t.Parallel()
 
-	wrapped, err := Timeout(Config{
+	wrapped, err := NewTimeout(Config{
 		Timeout:    20 * time.Millisecond,
 		MaxTimeout: time.Second,
-	})(agent.BuildContext{}, blockingTool())
+	}).Wrap(blockingTool())
 	if err != nil {
-		t.Fatalf("Timeout() error = %v", err)
+		t.Fatalf("Wrap() error = %v", err)
 	}
 
 	_, err = wrapped.Execute(
-		kit.NewRunContext(context.Background()),
+		kit.NewRunContext(t.Context()),
 		kit.NewToolCall("call", "test", nil),
 	)
 	if err == nil || !strings.Contains(err.Error(), "tool execution timed out after 20ms") {
@@ -171,15 +169,15 @@ func TestTimeoutReturnsToolTimeout(t *testing.T) {
 func TestTimeoutPropagatesParentCancellation(t *testing.T) {
 	t.Parallel()
 
-	wrapped, err := Timeout(Config{
+	wrapped, err := NewTimeout(Config{
 		Timeout:    time.Minute,
 		MaxTimeout: time.Minute,
-	})(agent.BuildContext{}, blockingTool())
+	}).Wrap(blockingTool())
 	if err != nil {
-		t.Fatalf("Timeout() error = %v", err)
+		t.Fatalf("Wrap() error = %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, err = wrapped.Execute(
@@ -196,10 +194,10 @@ func TestTimeoutRejectsInvalidOverride(t *testing.T) {
 
 	tests := []any{float64(0), 1.5, "5", float64(61)}
 	for _, value := range tests {
-		wrapped, err := Timeout(Config{
+		wrapped, err := NewTimeout(Config{
 			Timeout:    time.Second,
 			MaxTimeout: time.Minute,
-		})(agent.BuildContext{}, testTool{
+		}).Wrap(testTool{
 			definition: kit.ToolDefinition{Name: "test"},
 			execute: func(*kit.RunContext, kit.ToolCall) (kit.ToolOutput, error) {
 				t.Fatal("underlying tool was called")
@@ -208,11 +206,11 @@ func TestTimeoutRejectsInvalidOverride(t *testing.T) {
 			},
 		})
 		if err != nil {
-			t.Fatalf("Timeout() error = %v", err)
+			t.Fatalf("Wrap() error = %v", err)
 		}
 
 		_, err = wrapped.Execute(
-			kit.NewRunContext(context.Background()),
+			kit.NewRunContext(t.Context()),
 			kit.NewToolCall("call", "test", map[string]any{timeoutArgument: value}),
 		)
 		if err == nil {
