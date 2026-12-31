@@ -158,7 +158,10 @@ func TestExecutorConsumesSteeringBeforeNextModelCall(t *testing.T) {
 	}
 
 	for _, text := range []string{"focus on scheduling", "also inspect cancellation"} {
-		if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent(text)))); err != nil {
+		message := kit.NewUserMessage(kit.NewTextContent(text))
+		message.Metadata = map[string]string{"reference": text}
+
+		if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, message)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,6 +208,10 @@ func TestExecutorConsumesSteeringBeforeNextModelCall(t *testing.T) {
 		text := kit.ContentsText(message.Content)
 		if text == "focus on scheduling" || text == "also inspect cancellation" {
 			deliveries++
+
+			if message.Metadata["reference"] != text {
+				t.Fatalf("steering metadata = %v for %q", message.Metadata, text)
+			}
 
 			if value.ExecutionID != first.ID() {
 				t.Fatalf("steering changed execution identity: %+v", value)
@@ -266,7 +273,10 @@ func TestExecutorQueuesSteeringThatMissesLastBoundary(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(kit.NewTextContent("late steering")))); err != nil {
+	late := kit.NewUserMessage(kit.NewTextContent("late steering"))
+	late.Metadata = map[string]string{"reference": "late"}
+
+	if err := opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, late)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -281,16 +291,23 @@ func TestExecutorQueuesSteeringThatMissesLastBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	nextID := ""
+	var queued execution.Record
 	for _, value := range records {
 		if value.Type == execution.EntryType && value.ExecutionID != first.ID() {
-			nextID = value.ExecutionID
+			if err := json.Unmarshal(value.Payload, &queued); err != nil {
+				t.Fatal(err)
+			}
 
 			break
 		}
 	}
 
-	next, err := opened.Execution(ctx, nextID)
+	var input kit.Message
+	if err := json.Unmarshal(queued.Input, &input); err != nil || !reflect.DeepEqual(input, late) {
+		t.Fatalf("fallback input = %+v, %v", input, err)
+	}
+
+	next, err := opened.Execution(ctx, queued.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

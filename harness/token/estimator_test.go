@@ -42,6 +42,13 @@ func TestEstimateMessageWithCharacterEstimator(t *testing.T) {
 	if got, baseline := EstimateMessage(estimator, long), EstimateMessage(estimator, short); got <= baseline {
 		t.Fatalf("long estimate = %d, want greater than %d", got, baseline)
 	}
+
+	baseline := EstimateMessage(estimator, short)
+	short.Metadata = map[string]string{"local": "ignored by the model"}
+
+	if got := EstimateMessage(estimator, short); got != baseline {
+		t.Fatalf("metadata changed estimate from %d to %d", baseline, got)
+	}
 }
 
 func TestCharacterEstimatorCountsUnicodeCodePoints(t *testing.T) {

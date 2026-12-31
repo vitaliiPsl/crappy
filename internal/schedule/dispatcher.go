@@ -6,11 +6,8 @@ import (
 	"time"
 
 	"github.com/vitaliipsl/crappy/harness"
-	"github.com/vitaliipsl/crappy/harness/agent"
-	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session"
-
-	"github.com/vitaliiPsl/crappy-adk/kit"
+	"github.com/vitaliipsl/crappy/internal/input"
 )
 
 type Dispatcher interface {
@@ -40,9 +37,7 @@ func (d *ExecutionDispatcher) Dispatch(ctx context.Context, record Record) (stri
 		return record.ExecutionID, nil
 	}
 
-	message := kit.NewUserMessage(kit.NewTextContent(requestText(record)))
-
-	current, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, message))
+	current, err := opened.Execute(ctx, input.Scheduled(record.ID, requestText(record)))
 	if err != nil {
 		return "", err
 	}

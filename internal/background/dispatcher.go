@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/vitaliiPsl/crappy-adk/kit"
-
 	"github.com/vitaliipsl/crappy/harness"
-	"github.com/vitaliipsl/crappy/harness/agent"
-	"github.com/vitaliipsl/crappy/harness/execution"
+	"github.com/vitaliipsl/crappy/internal/input"
 )
 
 type Dispatcher interface {
@@ -32,7 +29,6 @@ func (d *ExecutionDispatcher) Dispatch(ctx context.Context, record Record) error
 	text := fmt.Sprintf("Background job %s (%s) is %s. Use job_get to read its result and continue the work.",
 		record.ID, record.Tool, record.State,
 	)
-	message := kit.NewUserMessage(kit.NewTextContent(text))
 
-	return opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, message))
+	return opened.Steer(ctx, input.JobCompletion(record.ID, text))
 }

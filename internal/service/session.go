@@ -9,11 +9,11 @@ import (
 	"os"
 
 	"github.com/vitaliipsl/crappy/harness"
-	"github.com/vitaliipsl/crappy/harness/agent"
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
 	"github.com/vitaliipsl/crappy/harness/session/state"
+	"github.com/vitaliipsl/crappy/internal/input"
 	"github.com/vitaliipsl/crappy/internal/utils"
 	"github.com/vitaliipsl/crappy/internal/workdir"
 
@@ -125,7 +125,7 @@ func (s *Sessions) Execute(ctx context.Context, sessionID string, content ...kit
 		return "", err
 	}
 
-	current, err := opened.Execute(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(content...)))
+	current, err := opened.Execute(ctx, input.User(content...))
 	if err != nil {
 		return "", err
 	}
@@ -139,7 +139,7 @@ func (s *Sessions) Steer(ctx context.Context, sessionID string, content ...kit.C
 		return err
 	}
 
-	return opened.Steer(ctx, execution.NewRequest(agent.ExecutorName, kit.NewUserMessage(content...)))
+	return opened.Steer(ctx, input.User(content...))
 }
 
 func (s *Sessions) Resume(ctx context.Context, sessionID string) (string, error) {

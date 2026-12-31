@@ -51,6 +51,8 @@ func EstimateRequest(estimator Estimator, request kit.ModelRequest) int {
 }
 
 func EstimateMessage(estimator Estimator, message kit.Message) int {
+	message.Metadata = nil
+
 	return estimateValue(estimator, message)
 }
 

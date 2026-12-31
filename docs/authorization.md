@@ -80,7 +80,7 @@ Compaction and a daemon restart must preserve that distinction.
 
 Crappy currently sends [client requests](../internal/service/session.go),
 [scheduled work](../internal/schedule/dispatcher.go), and [job completions](../internal/background/dispatcher.go)
-to the model as user messages. Record their origin where Crappy creates
+to the model as user messages. Crappy records their origin where it creates
 each input. A message role, a prefix in its text, or a client connection ID
 cannot establish who authorized an action.
 
@@ -124,21 +124,16 @@ without changing the path in the arguments, which this check cannot detect.
 one edit and verify only that edit runs. Change its target and confirm a
 new prompt appears. Exercise `review` with the temporary `ask` fallback.
 
-### 3. Preserve input origin
+### 3. Preserve input origin (complete)
 
-Start with a single execution. Have Crappy assign an origin to each input
-at the service or dispatcher boundary. Keep origin separate from how the
-input was delivered. Both a person and a job can steer a running agent.
+Crappy's [input constructors](../internal/input/input.go) set `kit.Message.Metadata`
+at the service or dispatcher boundary. Client requests use `origin=user`,
+scheduled work uses `origin=schedule` with `schedule_id`, and job completions
+use `origin=background` with `job_id`. Treat missing origin as unknown.
 
-- Reuse [execution.Request](../harness/execution/execution.go) and its
-  persisted input. Keep Crappy's source names and reference IDs in Crappy.
-  The harness only needs to carry opaque metadata if the current path loses it.
-- Persist the origin together with the queued input. For [steering](../harness/session/steering.go)
-  accepted into a running execution, persist it with the message when
-  [the executor](../harness/agent/executor.go) applies it. Preserve it if
-  steering falls back to the queue.
-- Keep provider messages and the client request format unchanged. Treat
-  missing origin as unknown. Never infer it from historical message text.
+The queue stores the whole message. Live [steering](../harness/session/steering.go)
+stays in memory until the executor commits the message or the session queues
+it for a later execution. ADK's built-in providers omit metadata from API requests.
 
 **Check** — Copy a scheduled request or job notification verbatim into a
 client request. Execute and steer should both record the client as the

@@ -262,6 +262,51 @@ func TestExecutorRepairsToolHistoryBeforeBuilding(t *testing.T) {
 	}
 }
 
+func TestExecutorRetriesInputWithMetadataAfterFailedWrite(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("message write failed")
+	store := &failingStore{Store: entry.NewMemoryStore(), failingType: agent.MessageEntryType, failure: failure}
+	params := reportParams(t, store)
+	model := reportModel(t, kit.FinishReasonStop)
+	executor := agent.NewExecutor(agent.New(kit.AgentConfig{}, staticModelResolver{model}))
+
+	input := kit.NewUserMessage(kit.NewTextContent("check CI"))
+	input.Metadata = map[string]string{"reference": "task-1"}
+
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	params.Input = encoded
+	if err := executor.Execute(t.Context(), params); !errors.Is(err, failure) {
+		t.Fatalf("first attempt = %v", err)
+	}
+
+	model.AssertNeverCalled(t)
+
+	store.failingType = ""
+
+	for range 2 {
+		if err := executor.Execute(t.Context(), params); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	model.AssertCallCount(t, 1)
+
+	sent := model.CallAt(0).Messages
+	if len(sent) != 1 || sent[0].Metadata["reference"] != "task-1" || kit.ContentsText(sent[0].Content) != "check CI" {
+		t.Fatalf("model input = %+v", sent)
+	}
+
+	stored, err := agent.NewHistory(params.SessionID, params.ExecutionID, store, params.Events).Messages(t.Context())
+	if err != nil || len(stored) != 2 || stored[0].Metadata["reference"] != "task-1" {
+		t.Fatalf("history after retry = %+v, %v", stored, err)
+	}
+}
+
 func TestExecutorResumesWithoutDuplicatingInputOrCompletedTools(t *testing.T) {
 	t.Parallel()
 

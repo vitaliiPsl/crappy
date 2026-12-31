@@ -50,6 +50,10 @@ func TestDispatcherSteersActiveExecutionOrStartsNewExecution(t *testing.T) {
 						t.Errorf("completion notice = %+v", message)
 					}
 
+					if message.Metadata["origin"] != "background" || message.Metadata["job_id"] != "job-id" {
+						t.Errorf("completion metadata = %v", message.Metadata)
+					}
+
 					delivered <- params.ExecutionID
 
 					return params.Events.Commit(ctx, params.ExecutionID, agent.MessageEntryType, message)

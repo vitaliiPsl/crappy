@@ -23,7 +23,7 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	requests := make(chan string, 2)
+	requests := make(chan kit.Message, 2)
 	release := make(chan struct{})
 	h := harness.New(memoryStore{sessions: state.NewMemoryStore(), entries: entry.NewMemoryStore()},
 		harness.WithExecutor(agent.ExecutorName, execution.Func(func(ctx context.Context, params execution.ExecuteParams) error {
@@ -32,7 +32,7 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 				return err
 			}
 
-			requests <- kit.ContentsText(message.Content)
+			requests <- message
 
 			select {
 			case <-release:
@@ -58,7 +58,12 @@ func TestDispatcherSkipsOccurrenceWhilePreviousRunIsUnfinished(t *testing.T) {
 	}
 
 	select {
-	case text := <-requests:
+	case message := <-requests:
+		if message.Metadata["origin"] != "schedule" || message.Metadata["schedule_id"] != record.ID {
+			t.Fatalf("scheduled input metadata = %v", message.Metadata)
+		}
+
+		text := kit.ContentsText(message.Content)
 		for _, want := range []string{"schedule-id", "schedule_cancel", "check the inbox"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("request %q does not mention %q", text, want)
