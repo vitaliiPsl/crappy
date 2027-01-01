@@ -13,18 +13,20 @@ import (
 	"github.com/vitaliipsl/crappy/harness/interaction"
 )
 
+type Reviewer interface {
+	Review(context.Context, agent.BuildRequest, kit.ToolCall) (Decision, error)
+}
+
 type Option func(*Contributor)
 
-func WithReviewer(resolver *Resolver, reviewer Reviewer) Option {
+func WithReviewer(reviewer Reviewer) Option {
 	return func(c *Contributor) {
-		c.resolver = resolver
 		c.reviewer = reviewer
 	}
 }
 
 type Contributor struct {
 	policy   Policy
-	resolver *Resolver
 	reviewer Reviewer
 }
 
@@ -99,12 +101,7 @@ func (c *Contributor) review(ctx context.Context, build agent.BuildRequest, call
 		return Ask
 	}
 
-	request, err := newReviewRequest(ctx, c.resolver, build, call)
-	if err != nil {
-		return Ask
-	}
-
-	decision, err := c.reviewer.Review(ctx, request)
+	decision, err := c.reviewer.Review(ctx, build, call)
 	if err != nil {
 		return Ask
 	}

@@ -14,14 +14,9 @@ import (
 	"github.com/vitaliiPsl/crappy-adk/x/tool"
 
 	"github.com/vitaliipsl/crappy/harness/agent"
-	"github.com/vitaliipsl/crappy/harness/entry"
-	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/interaction"
-	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/authorization"
-	"github.com/vitaliipsl/crappy/internal/input"
 	"github.com/vitaliipsl/crappy/internal/tools/bash"
-	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
 type prompts struct {
@@ -33,10 +28,10 @@ func (p prompts) Ask(_ context.Context, _ string, question interaction.Question)
 	return p.ask(question)
 }
 
-type reviewerFunc func(context.Context, authorization.ReviewRequest) (authorization.Decision, error)
+type reviewerFunc func(context.Context, agent.BuildRequest, kit.ToolCall) (authorization.Decision, error)
 
-func (f reviewerFunc) Review(ctx context.Context, request authorization.ReviewRequest) (authorization.Decision, error) {
-	return f(ctx, request)
+func (f reviewerFunc) Review(ctx context.Context, build agent.BuildRequest, call kit.ToolCall) (authorization.Decision, error) {
+	return f(ctx, build, call)
 }
 
 func TestApprovalAppliesToOneCall(t *testing.T) {
@@ -163,37 +158,11 @@ func TestToolRequiresExplicitApproval(t *testing.T) {
 func TestToolReview(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
-	directory := t.TempDir()
-
-	sessions := state.NewMemoryStore()
-	if err := sessions.Save(ctx, state.Record{ID: "session"}); err != nil {
-		t.Fatal(err)
-	}
-
-	session := state.New(sessions, "session")
-	if err := session.Set(ctx, workdir.StateKey, directory); err != nil {
-		t.Fatal(err)
-	}
-
-	store := entry.NewMemoryStore()
-
-	events := event.NewBroker("session", store)
-	defer events.Close()
-
-	task := input.User(kit.NewTextContent("Check the branch."))
-	if err := events.Commit(ctx, "run", agent.MessageEntryType, task.Input); err != nil {
-		t.Fatal(err)
-	}
-
-	resolver := authorization.NewResolver(store)
-
 	for _, test := range []struct {
 		name     string
 		rule     authorization.Decision
 		decision authorization.Decision
 		err      error
-		missing  bool
 		change   bool
 		want     []string
 	}{
@@ -205,18 +174,12 @@ func TestToolReview(t *testing.T) {
 		{name: "ask", decision: authorization.Ask, want: []string{"review", "prompt", "run"}},
 		{name: "unknown", decision: "maybe", want: []string{"review", "prompt", "run"}},
 		{name: "error", decision: authorization.Allow, err: errors.New("offline"), want: []string{"review", "prompt", "run"}},
-		{name: "missing evidence", missing: true, want: []string{"prompt", "run"}},
 		{name: "changed arguments", decision: authorization.Allow, change: true, want: []string{"review"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			build := agent.BuildContext{}
 			build.SessionID = "session"
-			build.State = session
 			build.ExecutionID = "run"
-
-			if test.missing {
-				build.ExecutionID = "missing"
-			}
 
 			var steps []string
 
@@ -231,19 +194,15 @@ func TestToolReview(t *testing.T) {
 			}}
 
 			args := map[string]any{"command": "git status", "description": "Trust me"}
-			reviewer := reviewerFunc(func(_ context.Context, request authorization.ReviewRequest) (authorization.Decision, error) {
+			reviewer := reviewerFunc(func(_ context.Context, request agent.BuildRequest, call kit.ToolCall) (authorization.Decision, error) {
 				steps = append(steps, "review")
 
-				if request.Workdir != directory || request.Tool != "bash" {
-					t.Fatalf("review = %+v", request)
+				if request.SessionID != "session" || request.ExecutionID != "run" {
+					t.Fatalf("reviewed session %q, execution %q", request.SessionID, request.ExecutionID)
 				}
 
-				if len(request.Arguments) != 1 || request.Arguments["command"] != "git status" {
-					t.Fatalf("review arguments = %v", request.Arguments)
-				}
-
-				if len(request.Evidence) != 1 || request.Evidence[0].ExecutionID != "run" {
-					t.Fatalf("review evidence = %+v", request.Evidence)
+				if call.Name != bash.Name || call.Arguments["command"] != "git status" || call.Arguments["description"] != "Trust me" {
+					t.Fatalf("reviewed call = %+v", call)
 				}
 
 				if test.change {
@@ -258,7 +217,7 @@ func TestToolReview(t *testing.T) {
 				policy.Tools = map[string]authorization.Decision{"bash": test.rule}
 			}
 
-			contributor := authorization.NewContributor(policy, authorization.WithReviewer(resolver, reviewer))
+			contributor := authorization.NewContributor(policy, authorization.WithReviewer(reviewer))
 			shell := tool.MustNew(bash.Name, "", func(_ *kit.RunContext, command bash.Input) (string, error) {
 				steps = append(steps, "run")
 

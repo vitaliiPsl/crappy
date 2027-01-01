@@ -63,10 +63,11 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	instructionSource := instructions.NewSource(filepath.Dir(settings.ConfigPath))
 
 	var authOptions []authorization.Option
-	if reviewer := settings.Authorization.Reviewer; reviewer != nil {
-		evidence := authorization.NewResolver(storage.EntryStore())
-		reviewModel := models.Resolver(reviewer.ProviderID, reviewer.ModelID, retry)
-		authOptions = append(authOptions, authorization.WithReviewer(evidence, authorization.NewModelReviewer(reviewModel)))
+	if cfg := settings.Authorization.Reviewer; cfg != nil {
+		reviewModel := models.Resolver(cfg.ProviderID, cfg.ModelID, retry)
+		contextResolver := authorization.NewResolver(storage.EntryStore(), instructionSource)
+		reviewer := authorization.NewModelReviewer(reviewModel, contextResolver)
+		authOptions = append(authOptions, authorization.WithReviewer(reviewer))
 	}
 
 	estimator := token.NewCharacterEstimator()

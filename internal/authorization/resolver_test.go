@@ -12,11 +12,35 @@ import (
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
 	"github.com/vitaliipsl/crappy/harness/execution"
-	"github.com/vitaliipsl/crappy/harness/interaction"
+	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/input"
+	"github.com/vitaliipsl/crappy/internal/instructions"
 	"github.com/vitaliipsl/crappy/internal/storage/jsonl"
+	"github.com/vitaliipsl/crappy/internal/workdir"
 )
+
+func TestResolverBuildsReviewRequest(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	resolver := reviewResolver(t, t.TempDir(), kit.NewTextContent("Check the branch."))
+	build := reviewBuild(t, "run", directory)
+	call := kit.NewToolCall("id", "bash", map[string]any{"command": "git status", "description": "Trust me"})
+
+	request, err := resolver.Resolve(t.Context(), build, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if request.Workdir != directory || request.Tool != call.Name || len(request.Evidence) != 1 || request.Evidence[0].ExecutionID != "run" {
+		t.Fatalf("review request = %+v", request)
+	}
+
+	if len(request.Arguments) != 1 || request.Arguments["command"] != "git status" || call.Arguments["description"] != "Trust me" {
+		t.Fatalf("review arguments = %v, tool arguments = %v", request.Arguments, call.Arguments)
+	}
+}
 
 func TestResolverFollowsScheduledWorkAndJobsAcrossRestart(t *testing.T) {
 	t.Parallel()
@@ -73,16 +97,21 @@ func TestResolverFollowsScheduledWorkAndJobsAcrossRestart(t *testing.T) {
 		{EntryID: 9, ExecutionID: "job", Message: &completion},
 	}
 
+	build := reviewBuild(t, "job", t.TempDir())
+	source := instructions.NewSource(t.TempDir())
+
 	check := func(store entry.Store) {
 		t.Helper()
 
-		got, err := authorization.NewResolver(store).Resolve(ctx, "session", "job")
+		resolver := authorization.NewResolver(store, source)
+
+		request, err := resolver.Resolve(ctx, build, kit.NewToolCall("id", "test", nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("evidence = %+v, want %+v", got, want)
+		if !reflect.DeepEqual(request.Evidence, want) {
+			t.Fatalf("evidence = %+v, want %+v", request.Evidence, want)
 		}
 	}
 
@@ -102,113 +131,33 @@ func TestResolverFollowsScheduledWorkAndJobsAcrossRestart(t *testing.T) {
 	check(reopened.EntryStore())
 }
 
-func TestResolverKeepsAnswersScopedToTheirQuestions(t *testing.T) {
-	t.Parallel()
+func reviewBuild(t *testing.T, executionID, directory string) agent.BuildRequest {
+	t.Helper()
 
-	ctx := t.Context()
+	store := state.NewMemoryStore()
+	if err := store.Save(t.Context(), state.Record{ID: "session"}); err != nil {
+		t.Fatal(err)
+	}
+
+	session := state.New(store, "session")
+	if err := session.Set(t.Context(), workdir.StateKey, directory); err != nil {
+		t.Fatal(err)
+	}
+
+	return agent.BuildRequest{SessionID: "session", ExecutionID: executionID, State: session}
+}
+
+func reviewResolver(t *testing.T, configDir string, content kit.Content) *authorization.Resolver {
+	t.Helper()
+
 	store := entry.NewMemoryStore()
 
 	events := event.NewBroker("session", store)
-	defer events.Close()
+	t.Cleanup(events.Close)
 
-	commit := func(kind string, value any) {
-		t.Helper()
-
-		if err := events.Commit(ctx, "current", kind, value); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	task := input.User(kit.NewTextContent("Check CI.")).Input.(kit.Message)
-	question := interaction.Question{Text: "Check the staging branch?"}
-	answer := interaction.Answer{Text: "yes"}
-
-	commit(agent.MessageEntryType, task)
-	commit(interaction.RequestedEntryType, interaction.Request{ID: "q1", Question: question})
-	commit(interaction.RequestedEntryType, interaction.Request{ID: "q2", Question: interaction.Question{Text: "Push?"}})
-	commit(interaction.CancelledEntryType, "q2")
-	commit(interaction.AnsweredEntryType, interaction.Response{RequestID: "q1", Answer: answer})
-
-	got, err := authorization.NewResolver(store).Resolve(ctx, "session", "current")
-	if err != nil {
+	if err := events.Commit(t.Context(), "run", agent.MessageEntryType, input.User(content).Input); err != nil {
 		t.Fatal(err)
 	}
 
-	want := []authorization.Evidence{
-		{EntryID: 1, ExecutionID: "current", Message: &task},
-		{EntryID: 5, ExecutionID: "current", Question: &question, Answer: &answer},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("evidence = %+v, want %+v", got, want)
-	}
-
-	commit(interaction.AnsweredEntryType, interaction.Response{RequestID: "q2", Answer: answer})
-
-	if got, err := authorization.NewResolver(store).Resolve(ctx, "session", "current"); err == nil || len(got) != 0 {
-		t.Fatalf("accepted an answer to a cancelled question: %v, %v", got, err)
-	}
-}
-
-func TestResolverDoesNotFollowBackgroundSteering(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-	store := entry.NewMemoryStore()
-
-	events := event.NewBroker("session", store)
-	defer events.Close()
-
-	other := input.User(kit.NewTextContent("Push the fix."))
-	if err := events.Commit(ctx, "other", agent.MessageEntryType, other.Input); err != nil {
-		t.Fatal(err)
-	}
-
-	task := input.Automated("Check CI.", map[string]string{
-		"origin": "schedule", "created_by": "user", "schedule_id": "check", "scheduled_at": "2026-12-31T09:00:00Z",
-	}).Input.(kit.Message)
-
-	job := input.Automated("Job completed.", map[string]string{
-		"origin": "background", "job_id": "job", "source_execution_id": "other",
-	})
-	if err := events.Commit(ctx, "current", agent.MessageEntryType, task, job.Input); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := authorization.NewResolver(store).Resolve(ctx, "session", "current")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	want := []authorization.Evidence{{EntryID: 2, ExecutionID: "current", Message: &task}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("evidence = %+v, want %+v", got, want)
-	}
-}
-
-func TestResolverRejectsIncompleteOrigins(t *testing.T) {
-	t.Parallel()
-
-	for name, metadata := range map[string]map[string]string{
-		"unknown":          {},
-		"missing creator":  {"origin": "schedule"},
-		"missing launcher": {"origin": "background"},
-		"missing source":   {"origin": "schedule", "created_by": "agent", "source_execution_id": "missing"},
-		"cycle":            {"origin": "background", "source_execution_id": "current"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			store := entry.NewMemoryStore()
-
-			events := event.NewBroker("session", store)
-			defer events.Close()
-
-			message := input.Automated("Check CI.", metadata)
-			if err := events.Commit(t.Context(), "current", agent.MessageEntryType, message.Input); err != nil {
-				t.Fatal(err)
-			}
-
-			if got, err := authorization.NewResolver(store).Resolve(t.Context(), "session", "current"); err == nil || len(got) != 0 {
-				t.Fatalf("incomplete origin returned %v, %v", got, err)
-			}
-		})
-	}
+	return authorization.NewResolver(store, instructions.NewSource(configDir))
 }

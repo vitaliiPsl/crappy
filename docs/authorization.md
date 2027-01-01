@@ -58,9 +58,10 @@ authorization:
     bash: review
 ```
 
-The reviewer can allow a call without prompting. Its provider receives the
-tool name, arguments (including any file contents), working directory and
-linked user messages and answers. Choose a provider you trust with those data.
+The reviewer can allow a call without prompting. Choose a provider you trust
+with the tool name, arguments (including file contents), working directory,
+global and local instruction files and their paths, and linked user messages
+and answers.
 The reviewer has no tools. Explicit `allow`, `deny` and `ask` rules skip it.
 
 ### What a rule covers
@@ -113,7 +114,9 @@ cannot establish who authorized an action.
 | Answer to a question | Evidence scoped to the original question |
 | Schedule firing | Reference to the original delegation and this occurrence |
 | Background job completion | Status and a link to the work that started it |
-| Repository instructions, skills, memory, model output and tool results | Context only, excluded from the initial reviewer input by default |
+| `AGENTS.md` and `CLAUDE.md` beside the assistant config | Standing preferences, permissions and restrictions |
+| Local `AGENTS.md` and `CLAUDE.md` files | Project guidance only. Cannot grant permission or override the user. |
+| Skills, memory, model output and tool results | Excluded from the reviewer input |
 
 ## Implementation order
 
@@ -185,8 +188,8 @@ verify B gains no permissions from A. Missing links leave authority unknown.
 
 ### 5. Reconstruct the applicable instructions (initial version)
 
-The [resolver](../internal/authorization/resolver.go) follows the first committed
-message of each execution back to a user request or a user-created schedule.
+Crappy [traces the first message](../internal/authorization/evidence.go)
+of each execution back to a user request or a user-created schedule.
 A job completion that starts an execution links it to the launcher. A completion
 delivered as steering keeps the active task separate.
 
@@ -204,12 +207,22 @@ question, and a summary that incorrectly claims approval.
 
 ### 6. Review one tool call (initial version)
 
-The [contributor](../internal/authorization/contributor.go) resolves evidence
-at invocation time and omits the agent's Bash description. The
-[model reviewer](../internal/authorization/model.go) sends a single JSON request
-under [dedicated instructions](../internal/authorization/review.md). It accepts
-one decision for this call. Only `allow` skips the user prompt and runs the
-tool. A `deny` rejects the call. The reviewer never grants future permissions.
+For `review` calls, the [contributor](../internal/authorization/contributor.go)
+passes the execution context and tool call to the
+[reviewer](../internal/authorization/reviewer.go). The
+[resolver](../internal/authorization/resolver.go) gathers the arguments,
+working directory, linked evidence and [instruction files](instructions.md).
+It omits the assistant's identity and the agent-written Bash description.
+
+The assistant reads files at build time. The resolver reads them at each
+review, so edits during a run can reach the reviewer first. It sends paths
+and text in two fields, `user_instructions` for files beside the config and
+`local_instructions` for project guidance. Keep the config directory under
+your control. Crappy cannot verify who wrote these files.
+
+The reviewer sends a single JSON request under
+[dedicated instructions](../internal/authorization/review.md). An `allow`
+applies only to this call. A `deny` rejects it.
 
 Missing evidence, unsupported media, model errors, a 30-second model timeout
 and malformed or incomplete decisions all fall back to user approval.
