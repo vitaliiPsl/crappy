@@ -1,7 +1,6 @@
 package instructions
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +34,7 @@ func TestContributorLoadsAncestorsInOrder(t *testing.T) {
 	writeInstruction(t, filepath.Join(root, "sibling"), "AGENTS.md", "sibling instructions")
 	writeInstruction(t, filepath.Join(directory, "nested"), "AGENTS.md", "nested instructions")
 
-	contribution, err := NewContributor().Contribute(context.Background(), buildContext(t, directory))
+	contribution, err := NewContributor().Contribute(t.Context(), buildContext(t, directory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +44,7 @@ func TestContributorLoadsAncestorsInOrder(t *testing.T) {
 	}
 
 	instructions := contribution.Instructions[0]
-	if contribution.Source != "Session Instructions" || strings.HasPrefix(instructions, "# Session Instructions") {
+	if contribution.Source != "Local instructions" || strings.HasPrefix(instructions, "# Local instructions") {
 		t.Fatalf("instruction framing is not delegated to ADK: %+v", contribution)
 	}
 
@@ -70,7 +69,7 @@ func TestContributorLoadsAncestorsInOrder(t *testing.T) {
 func TestContributorRefreshesFilesAndWorkdirBetweenExecutions(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	directory := t.TempDir()
 	writeInstruction(t, directory, "AGENTS.md", "first version")
 	build := buildContext(t, directory)
@@ -132,7 +131,7 @@ func TestContributorSkipsMissingEmptyAndDirectoryEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	contribution, err := NewContributor().Contribute(context.Background(), buildContext(t, directory))
+	contribution, err := NewContributor().Contribute(t.Context(), buildContext(t, directory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +163,7 @@ func TestContributorSkipsInstructionsOverLimits(t *testing.T) {
 				}
 			}
 
-			ctx := context.Background()
+			ctx := t.Context()
 			build := buildContext(t, directory)
 
 			contributor := NewContributor()
@@ -204,7 +203,7 @@ func TestContributorSkipsInstructionsOverLimits(t *testing.T) {
 func buildContext(t *testing.T, directory string) agent.BuildContext {
 	t.Helper()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	store := state.NewMemoryStore()
 	if err := store.Save(ctx, state.Record{ID: "session"}); err != nil {

@@ -103,8 +103,8 @@ compaction:
 		t.Fatalf("compaction threshold = %d, want %d", got, want)
 	}
 
-	agentConfig := loaded.AgentConfig()
-	if got, want := agentConfig.Instructions, "Be concise."; got != want {
+	agentConfig := loaded.AgentConfig("Base instructions.")
+	if got, want := agentConfig.Instructions, "Base instructions."; got != want {
 		t.Fatalf("agent instructions = %q, want %q", got, want)
 	}
 

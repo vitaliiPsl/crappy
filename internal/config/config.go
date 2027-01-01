@@ -33,9 +33,9 @@ type Compaction struct {
 	RetainedTokens  int   `yaml:"retained_tokens" validate:"gte=0"`
 }
 
-func (c Config) AgentConfig() kit.AgentConfig {
+func (c Config) AgentConfig(instructions string) kit.AgentConfig {
 	configured := kit.AgentConfig{
-		Instructions:    c.Instructions,
+		Instructions:    instructions,
 		Temperature:     c.Generation.Temperature,
 		MaxOutputTokens: c.Generation.MaxOutputTokens,
 	}

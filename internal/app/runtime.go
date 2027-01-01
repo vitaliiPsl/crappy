@@ -13,6 +13,7 @@ import (
 	compactionexec "github.com/vitaliipsl/crappy/harness/compaction/executor"
 	"github.com/vitaliipsl/crappy/harness/discovery"
 	"github.com/vitaliipsl/crappy/harness/token"
+	"github.com/vitaliipsl/crappy/internal/assistant"
 	"github.com/vitaliipsl/crappy/internal/authorization"
 	"github.com/vitaliipsl/crappy/internal/background"
 	"github.com/vitaliipsl/crappy/internal/clients"
@@ -104,24 +105,22 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 		return nil, fmt.Errorf("create MCP manager: %w", err)
 	}
 
-	agents := agent.New(configuration.AgentConfig(), resolver,
-		agent.WithContributors(
-			automaticCompaction,
-			authorization.NewContributor(settings.Authorization.Policy, authOptions...),
-			tools.NewOutputCap(settings.Tools.MaxOutputBytes, storage.PutBlob),
-			tools.NewTimeout(settings.Tools, prompt.AskToolName),
-			// Discovery registers tools first so it sees deferred markers before timeout wrapping.
-			discovery.NewContributor(),
+	agents := assistant.New(configuration, resolver,
+		instructions.NewContributor(),
 
-			instructions.NewContributor(),
-			local.NewContributor(jobManager),
-			prompt.NewContributor(),
+		automaticCompaction,
+		authorization.NewContributor(settings.Authorization.Policy, authOptions...),
+		tools.NewOutputCap(settings.Tools.MaxOutputBytes, storage.PutBlob),
+		tools.NewTimeout(settings.Tools, prompt.AskToolName),
+		// Discovery registers tools first so it sees deferred markers before timeout wrapping.
+		discovery.NewContributor(),
 
-			memory.NewContributor(memories),
-			schedule.NewContributor(scheduleManager),
-			background.NewContributor(jobManager),
-			mcp.NewContributor(mcpManager),
-		),
+		local.NewContributor(jobManager),
+		prompt.NewContributor(),
+		memory.NewContributor(memories),
+		schedule.NewContributor(scheduleManager),
+		background.NewContributor(jobManager),
+		mcp.NewContributor(mcpManager),
 	)
 
 	connections := clients.NewRegistry()

@@ -27,7 +27,7 @@ func (*Contributor) Contribute(ctx context.Context, build agent.BuildContext) (a
 	}
 
 	return agent.Contribution{
-		Source:       "Session Instructions",
+		Source:       "Local instructions",
 		Instructions: []string{instructions},
 	}, nil
 }
