@@ -2,8 +2,7 @@ package assistant_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,11 +12,8 @@ import (
 	"github.com/vitaliipsl/crappy/harness/agent"
 	"github.com/vitaliipsl/crappy/harness/entry"
 	"github.com/vitaliipsl/crappy/harness/event"
-	"github.com/vitaliipsl/crappy/harness/session/state"
 	"github.com/vitaliipsl/crappy/internal/assistant"
 	"github.com/vitaliipsl/crappy/internal/config"
-	"github.com/vitaliipsl/crappy/internal/instructions"
-	"github.com/vitaliipsl/crappy/internal/workdir"
 )
 
 type resolver struct{ model kit.Model }
@@ -26,91 +22,56 @@ func (r resolver) Resolve(context.Context) (kit.Model, error) {
 	return r.model, nil
 }
 
-func TestAssistantWithoutContributors(t *testing.T) {
+func TestDefaultIdentity(t *testing.T) {
 	t.Parallel()
 
-	for _, user := range []string{"  ", "Keep replies brief."} {
-		factory := assistant.New(config.Config{Instructions: user}, resolver{kittest.NewModel(t)})
-		entries := entry.NewMemoryStore()
-		events := event.NewBroker("session", entries)
-		t.Cleanup(events.Close)
-
-		history := agent.NewHistory("session", "run", entries, events)
-
-		built, err := factory.Build(t.Context(), agent.BuildRequest{History: history})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		view, err := built.Context(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		core, guidance, found := strings.Cut(view.InstructionsText(), "\n\n# User instructions\n\n")
-		want := strings.TrimSpace(user)
-
-		if !strings.HasPrefix(core, "You are Crappy") || found != (want != "") || guidance != want {
-			t.Fatalf("unexpected base instructions: %q", view.InstructionsText())
+	for _, identity := range []string{"", "  \n\t"} {
+		got := assistantInstructions(t, config.Config{Identity: identity})
+		if len(got) != 1 || !strings.HasPrefix(got[0].Text, "You are Crappy") {
+			t.Fatalf("instructions for identity %q = %+v", identity, got)
 		}
 	}
 }
 
-func TestAssistantInstructions(t *testing.T) {
+func TestCustomIdentityPrecedesContributions(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
+	cfg := config.Config{Identity: "  You are an editor.\n"}
+	contributor := agent.ContributorFunc(func(context.Context, agent.BuildContext) (agent.Contribution, error) {
+		return agent.Contribution{Source: "Style", Instructions: []string{"Keep it short."}}, nil
+	})
 
-	directory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(directory, "AGENTS.md"), []byte("Use gofmt."), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	got := assistantInstructions(t, cfg, contributor)
 
-	store := state.NewMemoryStore()
-	if err := store.Save(ctx, state.Record{ID: "session"}); err != nil {
-		t.Fatal(err)
+	want := []kit.Instruction{
+		{Text: "You are an editor."},
+		{Source: "Style", Text: "Keep it short."},
 	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("instructions = %+v, want %+v", got, want)
+	}
+}
 
-	session := state.New(store, "session")
-	if err := session.Set(ctx, workdir.StateKey, directory); err != nil {
-		t.Fatal(err)
-	}
+func assistantInstructions(t *testing.T, cfg config.Config, contributors ...agent.Contributor) []kit.Instruction {
+	t.Helper()
 
 	entries := entry.NewMemoryStore()
 
 	events := event.NewBroker("session", entries)
 	defer events.Close()
 
-	model := kittest.NewModel(t, kittest.ModelResult{Response: kit.ModelResponse{
-		Message:      kit.NewModelMessage(kit.NewTextContent("Done.")),
-		FinishReason: kit.FinishReasonStop,
-	}})
-	cfg := config.Config{Instructions: "Keep replies brief."}
-	factory := assistant.New(cfg, resolver{model}, instructions.NewContributor())
+	history := agent.NewHistory("session", "run", entries, events)
+	factory := assistant.New(cfg, resolver{kittest.NewModel(t)}, contributors...)
 
-	built, err := factory.Build(ctx, agent.BuildRequest{
-		SessionID:   "session",
-		ExecutionID: "run",
-		State:       session,
-		History:     agent.NewHistory("session", "run", entries, events),
-	})
+	built, err := factory.Build(t.Context(), agent.BuildRequest{History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := built.Run(ctx, kit.NewUserMessage(kit.NewTextContent("Format the code."))); err != nil {
+	view, err := built.Context(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	prompt := model.CallAt(0).Instructions
-	previous := -1
-
-	for _, text := range []string{"You are Crappy", "# User instructions", cfg.Instructions, "# Local instructions", "Use gofmt."} {
-		position := strings.Index(prompt, text)
-		if position <= previous || strings.Count(prompt, text) != 1 {
-			t.Fatalf("expected %q once in order in %q", text, prompt)
-		}
-
-		previous = position
-	}
+	return view.Instructions
 }

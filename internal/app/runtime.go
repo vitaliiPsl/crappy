@@ -60,6 +60,8 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	retry := model.Retry(settings.Retry)
 	resolver := models.Resolver(configuration.ProviderID, configuration.ModelID, retry)
 
+	instructionSource := instructions.NewSource(filepath.Dir(settings.ConfigPath))
+
 	var authOptions []authorization.Option
 	if reviewer := settings.Authorization.Reviewer; reviewer != nil {
 		evidence := authorization.NewResolver(storage.EntryStore())
@@ -106,7 +108,7 @@ func Open(ctx context.Context, settings settings.Settings) (*Runtime, error) {
 	}
 
 	agents := assistant.New(configuration, resolver,
-		instructions.NewContributor(),
+		instructions.NewContributor(instructionSource),
 
 		automaticCompaction,
 		authorization.NewContributor(settings.Authorization.Policy, authOptions...),

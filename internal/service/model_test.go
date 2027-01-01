@@ -13,10 +13,10 @@ func TestGetModelReturnsSerializableSelectionWithoutASession(t *testing.T) {
 	ctx := t.Context()
 
 	model := NewModel(config.Config{
-		ProviderID:   "provider",
-		ModelID:      "model",
-		Generation:   config.Generation{Thinking: "high"},
-		Instructions: "Internal instructions",
+		Identity:   "Private identity",
+		ProviderID: "provider",
+		ModelID:    "model",
+		Generation: config.Generation{Thinking: "high"},
 	})
 
 	selection, err := model.Get(ctx)

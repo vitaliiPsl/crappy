@@ -15,11 +15,11 @@ const (
 )
 
 type Config struct {
-	Instructions string     `yaml:"instructions,omitempty"`
-	ProviderID   string     `yaml:"provider_id" validate:"required"`
-	ModelID      string     `yaml:"model_id" validate:"required"`
-	Generation   Generation `yaml:"generation,omitempty"`
-	Compaction   Compaction `yaml:"compaction,omitempty"`
+	Identity   string     `yaml:"identity,omitempty"`
+	ProviderID string     `yaml:"provider_id" validate:"required"`
+	ModelID    string     `yaml:"model_id" validate:"required"`
+	Generation Generation `yaml:"generation,omitempty"`
+	Compaction Compaction `yaml:"compaction,omitempty"`
 }
 
 type Generation struct {
@@ -33,9 +33,9 @@ type Compaction struct {
 	RetainedTokens  int   `yaml:"retained_tokens" validate:"gte=0"`
 }
 
-func (c Config) AgentConfig(instructions string) kit.AgentConfig {
+func (c Config) AgentConfig() kit.AgentConfig {
 	configured := kit.AgentConfig{
-		Instructions:    instructions,
+		Instructions:    c.Identity,
 		Temperature:     c.Generation.Temperature,
 		MaxOutputTokens: c.Generation.MaxOutputTokens,
 	}

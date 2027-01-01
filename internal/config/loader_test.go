@@ -61,7 +61,9 @@ func TestLoadFile(t *testing.T) {
 	writeConfig(t, path, `
 provider_id: provider
 model_id: model
-instructions: Be concise.
+identity: |
+  Keep it short.
+  Verify results.
 generation:
   thinking: high
   temperature: 0.4
@@ -83,8 +85,8 @@ compaction:
 		t.Fatalf("model ID = %q, want %q", got, want)
 	}
 
-	if got, want := loaded.Instructions, "Be concise."; got != want {
-		t.Fatalf("instructions = %q, want %q", got, want)
+	if got, want := loaded.Identity, "Keep it short.\nVerify results.\n"; got != want {
+		t.Fatalf("identity = %q, want %q", got, want)
 	}
 
 	if got, want := loaded.Generation.Thinking, "high"; got != want {
@@ -103,8 +105,8 @@ compaction:
 		t.Fatalf("compaction threshold = %d, want %d", got, want)
 	}
 
-	agentConfig := loaded.AgentConfig("Base instructions.")
-	if got, want := agentConfig.Instructions, "Base instructions."; got != want {
+	agentConfig := loaded.AgentConfig()
+	if got, want := agentConfig.Instructions, loaded.Identity; got != want {
 		t.Fatalf("agent instructions = %q, want %q", got, want)
 	}
 

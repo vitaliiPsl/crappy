@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	_ "embed"
 	"strings"
 
@@ -8,14 +9,11 @@ import (
 	"github.com/vitaliipsl/crappy/internal/config"
 )
 
-//go:embed instructions.md
-var identity string
+//go:embed identity.md
+var defaultIdentity string
 
 func New(cfg config.Config, models agent.ModelResolver, contributors ...agent.Contributor) *agent.Factory {
-	instructions := strings.TrimSpace(identity)
-	if user := strings.TrimSpace(cfg.Instructions); user != "" {
-		instructions += "\n\n# User instructions\n\n" + user
-	}
+	cfg.Identity = cmp.Or(strings.TrimSpace(cfg.Identity), defaultIdentity)
 
-	return agent.New(cfg.AgentConfig(instructions), models, agent.WithContributors(contributors...))
+	return agent.New(cfg.AgentConfig(), models, agent.WithContributors(contributors...))
 }
